@@ -21,12 +21,20 @@ public final class BinderDelivery {
     private BinderDelivery() {}
 
     public static boolean deliver(Context context, String virtualPackage, IBinder serviceBinder) {
+        // Direct in-process delivery first: we are injected into the app
+        // process, and the provider-call path can return a non-null reply
+        // without the binder ever reaching the client library.
+        if (deliverDirect(context, virtualPackage, serviceBinder)) {
+            android.util.Log.d("VirtualShizuku", "delivered direct to " + virtualPackage);
+            return true;
+        }
         Bundle extras = new Bundle();
         extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, new BinderContainer(serviceBinder));
         try {
             Bundle reply = context.getContentResolver().call(
                     Uri.parse("content://" + virtualPackage + ".shizuku"),
                     ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
+            android.util.Log.d("VirtualShizuku", "provider call reply=" + reply + " for " + virtualPackage);
             if (reply != null) return true;
         } catch (Throwable ignored) {
         }
