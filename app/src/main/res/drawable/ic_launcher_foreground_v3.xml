@@ -3,7 +3,7 @@
     android:height="108dp"
     android:viewportWidth="360"
     android:viewportHeight="360">
-    <!-- Cat + half-hexagon pixel design (option A, light tile) -->
+    <!-- Cat + half-hexagon pixel design (option A), scaled into adaptive safe zone -->
     <group android:translateX="40" android:translateY="-16">
         <path
             android:pathData="M117.05,149.43 L170,118.86 L174,121.17 L174,238.83 L170,241.14 L117.05,210.57 Z"
@@ -35,10 +35,10 @@
             android:strokeWidth="9"
             android:strokeLineJoin="round"/>
         <path
-            android:pathData="M66,281.5 a7.5,8.5 0 1,0 0.001,0 Z"
+            android:pathData="M66,255 a7.5,8.5 0 1,0 0.001,0 Z"
             android:fillColor="#DEE0FF"/>
         <path
-            android:pathData="M122,281.5 a7.5,8.5 0 1,0 0.001,0 Z"
+            android:pathData="M122,255 a7.5,8.5 0 1,0 0.001,0 Z"
             android:fillColor="#DEE0FF"/>
     </group>
 </vector>
