@@ -27,7 +27,29 @@ public final class BinderDelivery {
             Bundle reply = context.getContentResolver().call(
                     Uri.parse("content://" + virtualPackage + ".shizuku"),
                     ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
-            return reply != null;
+            if (reply != null) return true;
+        } catch (Throwable ignored) {
+        }
+        return deliverDirect(context, virtualPackage, serviceBinder);
+    }
+
+    /**
+     * In-process fallback. PixelBox's provider proxy returns null when the
+     * provider lives in the caller's own process (the normal case: the
+     * ShizukuProvider is in the app's main process and so are we), so the
+     * ContentResolver.call path can never deliver there. We are injected
+     * into that same process, so hand the binder to the Shizuku client
+     * library directly, exactly as ShizukuProvider.handleSendBinder would.
+     */
+    public static boolean deliverDirect(Context context, String virtualPackage, IBinder serviceBinder) {
+        try {
+            Class<?> shizuku = Class.forName("rikka.shizuku.Shizuku", true,
+                    context.getClassLoader());
+            java.lang.reflect.Method ping = shizuku.getMethod("pingBinder");
+            if (Boolean.TRUE.equals(ping.invoke(null))) return true;
+            shizuku.getMethod("onBinderReceived", IBinder.class, String.class)
+                    .invoke(null, serviceBinder, virtualPackage);
+            return Boolean.TRUE.equals(ping.invoke(null));
         } catch (Throwable t) {
             return false;
         }

@@ -98,11 +98,23 @@ public final class VirtualShizukuManager {
     private AppLifecycleCallback lifecycleCallback() {
         return new AppLifecycleCallback() {
             @Override
+            public void beforeApplicationOnCreate(String packageName, String processName,
+                                                  Application application, int userId) {
+                // Real Shizuku delivers as the process starts; apps often
+                // check pingBinder() in Application.onCreate, so deliver
+                // before it runs.
+                deliver(packageName, processName, application);
+            }
+
+            @Override
             public void afterApplicationOnCreate(String packageName, String processName,
                                                  Application application, int userId) {
+                // Retry in case the client library was not ready earlier.
+                deliver(packageName, processName, application);
+            }
+
+            private void deliver(String packageName, String processName, Application application) {
                 if (packageName == null || application == null) return;
-                // Only the main process declares ShizukuProvider in practice;
-                // delivery to other processes fails harmlessly.
                 boolean delivered = BinderDelivery.deliver(application, packageName, service);
                 Log.d(TAG, "binder delivery to " + packageName + " (" + processName + "): " + delivered);
             }
