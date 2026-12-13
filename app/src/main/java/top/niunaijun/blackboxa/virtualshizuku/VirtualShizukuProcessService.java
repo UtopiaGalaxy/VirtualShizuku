@@ -138,7 +138,7 @@ public class VirtualShizukuProcessService extends Service {
              OutputStream out = socket.getOutputStream()) {
             String pkg = reader.readLine();
             String command = reader.readLine();
-            VirtualShell.Result result = shell.execute(
+            dev.injectadb.api.ShellCommandHandler.ShellResult result = shell.execute(
                     pkg != null ? pkg : "unknown", command != null ? command : "");
             out.write(result.stdout.getBytes(StandardCharsets.UTF_8));
             out.write(result.stderr.getBytes(StandardCharsets.UTF_8));

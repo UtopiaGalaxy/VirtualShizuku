@@ -3,6 +3,7 @@ package top.niunaijun.blackboxa.virtualshizuku;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.util.Log;
 
 import dev.injectadb.api.Capability;
