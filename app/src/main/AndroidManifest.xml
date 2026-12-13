@@ -29,6 +29,10 @@
             android:exported="false" />
         <activity android:name=".view.setting.SettingActivity" />
         <activity
+            android:name=".virtualshizuku.VirtualShizukuManagerActivity"
+            android:exported="false"
+            android:label="VirtualShizuku 管理" />
+        <activity
             android:name=".virtualshizuku.VirtualShizukuPermissionActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

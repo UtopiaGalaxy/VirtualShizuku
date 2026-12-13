@@ -69,6 +69,11 @@ class SettingFragment : PreferenceFragmentCompat() {
             )
             true
         }
+        findPreference<Preference>("virtual_shizuku")?.setOnPreferenceClickListener {
+            startActivity(Intent(requireContext(),
+                    top.niunaijun.blackboxa.virtualshizuku.VirtualShizukuManagerActivity::class.java))
+            true
+        }
         findPreference<Preference>("privacy_sandbox")?.setOnPreferenceClickListener {
             startActivity(Intent(requireContext(),
                     top.niunaijun.blackboxa.view.setting.PrivacyAppsActivity::class.java))

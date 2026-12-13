@@ -95,6 +95,83 @@ public final class VirtualShizukuManager {
         return service;
     }
 
+    // ---- Shizuku-manager functionality (grant management UI) ----
+
+    public boolean isGranted(String packageName) {
+        return prefs.getBoolean(packageName, false);
+    }
+
+    public void setGranted(String packageName, boolean granted) {
+        prefs.edit().putBoolean(packageName, granted).apply();
+        Log.i("VirtualShizukuAudit", packageName + " grant set to " + granted + " via manager UI");
+    }
+
+    public java.util.Set<String> grantedPackages() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+            if (Boolean.TRUE.equals(e.getValue())) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /** A virtual app that can use Shizuku: declares ShizukuProvider or the API permission. */
+    public static final class ShizukuApp {
+        public final String packageName;
+        public final String label;
+        public final int userId;
+        ShizukuApp(String p, String l, int u) { packageName = p; label = l; userId = u; }
+    }
+
+    public java.util.List<ShizukuApp> listShizukuApps() {
+        java.util.List<ShizukuApp> out = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int flags = android.content.pm.PackageManager.GET_PROVIDERS
+                | android.content.pm.PackageManager.GET_PERMISSIONS;
+        for (int userId = 0; userId < 10; userId++) {
+            java.util.List<android.content.pm.PackageInfo> packages;
+            try {
+                packages = BlackBoxCore.getBPackageManager().getInstalledPackages(flags, userId);
+            } catch (Throwable t) {
+                break;
+            }
+            if (packages == null || packages.isEmpty()) {
+                if (userId > 0) break; else continue;
+            }
+            for (android.content.pm.PackageInfo pi : packages) {
+                if (!usesShizuku(pi) || !seen.add(pi.packageName)) continue;
+                String label = pi.packageName;
+                try {
+                    if (pi.applicationInfo != null) {
+                        label = String.valueOf(pi.applicationInfo.loadLabel(appContext.getPackageManager()));
+                    }
+                } catch (Throwable ignored) {}
+                out.add(new ShizukuApp(pi.packageName, label, userId));
+            }
+        }
+        // Granted packages that detection missed still show up for revoking.
+        for (String pkg : grantedPackages()) {
+            if (seen.add(pkg)) out.add(new ShizukuApp(pkg, pkg, 0));
+        }
+        java.util.Collections.sort(out, (a, b) -> a.label.compareToIgnoreCase(b.label));
+        return out;
+    }
+
+    private static boolean usesShizuku(android.content.pm.PackageInfo pi) {
+        if (pi.providers != null) {
+            for (android.content.pm.ProviderInfo provider : pi.providers) {
+                if (provider.authority != null
+                        && provider.authority.equals(pi.packageName + ".shizuku")) return true;
+                if ("rikka.shizuku.ShizukuProvider".equals(provider.name)) return true;
+            }
+        }
+        if (pi.requestedPermissions != null) {
+            for (String perm : pi.requestedPermissions) {
+                if ("moe.shizuku.manager.permission.API_V23".equals(perm)) return true;
+            }
+        }
+        return false;
+    }
+
     private AppLifecycleCallback lifecycleCallback() {
         return new AppLifecycleCallback() {
             @Override

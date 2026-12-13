@@ -12,6 +12,11 @@
     <PreferenceCategory app:title="@string/other">
 
         <Preference
+                android:key="virtual_shizuku"
+                android:title="VirtualShizuku 管理"
+                android:summary="管理哪些应用可使用 Shizuku 权限" />
+
+        <Preference
                 android:key="privacy_sandbox"
                 android:title="@string/privacy_sandbox"
                 android:summary="@string/privacy_sandbox_summary" />
