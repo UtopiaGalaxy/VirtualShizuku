@@ -192,3 +192,33 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+## VirtualShizuku / InjectADB
+
+[中文版 README](README.zh-CN.md)
+
+VirtualShizuku is a container-internal Shizuku-compatible layer for
+PixelBox: virtual apps that expect Shizuku (shell-uid Binder access) get a
+policy-gated, audited impersonation of the Shizuku service inside the
+sandbox, without root or host ADB. The goal is broad compatibility with
+Shizuku-based software in general — shell terminals, app managers and
+freezers, installers, permission/AppOps tools, file managers, automation
+agents, and environment/persona tools — not just one category.
+
+Modules:
+
+* `injectadb-api` — capability, policy and container contracts (pure Java).
+* `virtualshizuku` — Virtual Shell, transactRemote router, UserService
+  registry, agent capabilities (pure Java, unit-tested).
+* `virtualshizuku-android` — `IShizukuService` impersonation, binder
+  delivery to the virtual app's ShizukuProvider, authorization flow,
+  `newProcess` via the Virtual Shell.
+* `integration-pixelblackbox` — adapter from BlackBoxCore to the
+  InjectADB container contract.
+* `smoke` + `ci/` — on-device smoke APK and its no-Gradle build script;
+  emulator CI covers API 29/33/34.
+
+Design and status docs live in `docs/injectadb/`. Version floor is
+API 29 (Android 10), with 11+ semantics as the design center. Every
+privileged capability is policy-checked and audited, so VirtualShizuku
+cannot bypass PixelBox privacy controls (app-list hiding, storage
+scopes, clipboard isolation, FLAG_SECURE).
