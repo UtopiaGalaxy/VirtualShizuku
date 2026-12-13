@@ -28,6 +28,10 @@ public final class BinderDelivery {
             android.util.Log.d("VirtualShizuku", "delivered direct to " + virtualPackage);
             return true;
         }
+        if (deliverViaProviderInstance(context, virtualPackage, serviceBinder)) {
+            android.util.Log.d("VirtualShizuku", "delivered via provider instance to " + virtualPackage);
+            return true;
+        }
         Bundle extras = new Bundle();
         extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, new BinderContainer(serviceBinder));
         try {
@@ -60,6 +64,34 @@ public final class BinderDelivery {
             return Boolean.TRUE.equals(ping.invoke(null));
         } catch (Throwable t) {
             android.util.Log.d("VirtualShizuku", "direct delivery failed for "
+                    + virtualPackage + ": " + t);
+            return false;
+        }
+    }
+
+    /**
+     * Some apps obfuscate/rename the Shizuku client class, so reflective
+     * onBinderReceived fails. Their ShizukuProvider class name is in the
+     * manifest though: instantiate it and call sendBinder directly, which
+     * is exactly what the real server triggers cross-process.
+     */
+    public static boolean deliverViaProviderInstance(Context context, String virtualPackage,
+                                                     IBinder serviceBinder) {
+        try {
+            android.content.pm.ProviderInfo info = context.getPackageManager()
+                    .resolveContentProvider(virtualPackage + ".shizuku", 0);
+            if (info == null || info.name == null) return false;
+            Class<?> clazz = Class.forName(info.name, true, context.getClassLoader());
+            Object provider = clazz.getDeclaredConstructor().newInstance();
+            clazz.getMethod("attachInfo", Context.class, android.content.pm.ProviderInfo.class)
+                    .invoke(provider, context, info);
+            Bundle extras = new Bundle();
+            extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, new BinderContainer(serviceBinder));
+            Object reply = clazz.getMethod("call", String.class, String.class, Bundle.class)
+                    .invoke(provider, ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
+            return reply != null;
+        } catch (Throwable t) {
+            android.util.Log.d("VirtualShizuku", "provider-instance delivery failed for "
                     + virtualPackage + ": " + t);
             return false;
         }

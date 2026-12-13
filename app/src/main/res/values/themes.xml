@@ -90,4 +90,9 @@
         <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">@bool/light_system_bars</item>
         <item name="android:windowNoTitle">true</item>
     </style>
+    <style name="Theme.BlackBox.Dialog" parent="Theme.BlackBox">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

@@ -39,7 +39,7 @@
         <activity
             android:name=".virtualshizuku.VirtualShizukuPermissionActivity"
             android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:theme="@style/Theme.BlackBox.Dialog" />
         <activity
             android:name=".view.setting.PrivacyActivity"
             android:exported="false" />
