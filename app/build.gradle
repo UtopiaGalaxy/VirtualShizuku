@@ -33,7 +33,7 @@ android {
             def ksProps = new Properties()
             def ksFile = rootProject.file('keystore.properties')
             if (ksFile.exists()) ksProps.load(new FileInputStream(ksFile))
-            storeFile file(ksProps.getProperty('storeFile', System.getenv('KEYSTORE_FILE') ?: 'release.keystore'))
+            storeFile rootProject.file(ksProps.getProperty('storeFile', System.getenv('KEYSTORE_FILE') ?: 'release.keystore'))
             storePassword ksProps.getProperty('storePassword', System.getenv('KEYSTORE_PASSWORD') ?: '')
             keyAlias ksProps.getProperty('keyAlias', System.getenv('KEY_ALIAS') ?: 'vshizuku')
             keyPassword ksProps.getProperty('keyPassword', System.getenv('KEY_PASSWORD') ?: '')
