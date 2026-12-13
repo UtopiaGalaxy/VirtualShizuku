@@ -91,8 +91,10 @@ public final class BinderDelivery {
                     .invoke(provider, ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
             return reply != null;
         } catch (Throwable t) {
+            Throwable cause = t;
+            while (cause.getCause() != null) cause = cause.getCause();
             android.util.Log.d("VirtualShizuku", "provider-instance delivery failed for "
-                    + virtualPackage + ": " + t);
+                    + virtualPackage + ": " + cause);
             return false;
         }
     }
