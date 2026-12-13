@@ -187,6 +187,13 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         if (appConfig.bpid != BActivityThread.getAppPid()) {
                             providerBinder = BlackBoxCore.getBActivityManager()
                                     .acquireContentProviderClient(providerInfo);
+                        } else {
+                            // Same process: the provider was installed locally
+                            // by BActivityThread. Returning null here (the old
+                            // behavior) broke every same-process provider call,
+                            // e.g. Shizuku binder delivery. Look the local
+                            // provider up in ActivityThread's provider map.
+                            providerBinder = acquireLocalProviderBinder((String) auth);
                         }
                         args[authIndex] = ProxyManifest.getProxyAuthorities(appConfig.bpid);
                         args[getUserIndex()] = BlackBoxCore.getHostUserId();
@@ -208,6 +215,49 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 return content;
             }
             return method.invoke(who, args);
+        }
+
+        private IBinder acquireLocalProviderBinder(String authority) {
+            try {
+                Object mainThread = BlackBoxCore.mainThread();
+                // ActivityThread.acquireProvider(Context, String, int, boolean)
+                for (Method m : mainThread.getClass().getDeclaredMethods()) {
+                    if (!m.getName().equals("acquireProvider")) continue;
+                    Class<?>[] types = m.getParameterTypes();
+                    Object record = null;
+                    m.setAccessible(true);
+                    if (types.length == 4) {
+                        record = m.invoke(mainThread, BlackBoxCore.getContext(),
+                                authority, BActivityThread.getUserId(), true);
+                    } else if (types.length == 3) {
+                        record = m.invoke(mainThread, BlackBoxCore.getContext(),
+                                authority, true);
+                    }
+                    if (record == null) continue;
+                    Object provider = Reflector.with(record).field("mProvider").get();
+                    if (provider instanceof IInterface) {
+                        return ((IInterface) provider).asBinder();
+                    }
+                    if (provider instanceof IBinder) return (IBinder) provider;
+                }
+                // Fallback: scan mProviderMap directly.
+                Object map = Reflector.with(mainThread).field("mProviderMap").get();
+                if (map instanceof java.util.Map) {
+                    for (Object record : ((java.util.Map<?, ?>) map).values()) {
+                        Object provider = Reflector.with(record).field("mProvider").get();
+                        Object info = Reflector.with(record).field("mInfo").get();
+                        if (info instanceof ProviderInfo
+                                && authority.equals(((ProviderInfo) info).authority)
+                                && provider instanceof IInterface) {
+                            return ((IInterface) provider).asBinder();
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Slog.w("GetContentProvider", "local provider lookup failed for "
+                        + authority + ": " + t.getMessage());
+            }
+            return null;
         }
 
         protected int getAuthIndex() {
