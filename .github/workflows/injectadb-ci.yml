@@ -38,8 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 29 = Honor V10 floor, 33/34 = ClaudeWilson-class target range
-        api: [29, 33, 34]
+        # 23 = Android 6 Shizuku-app floor, 29 = Honor V10, 33/34 = ClaudeWilson range
+        api: [23, 29, 33, 34]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
