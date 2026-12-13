@@ -28,6 +28,10 @@
             android:name=".view.fake.FollowMyLocationOverlay"
             android:exported="false" />
         <activity android:name=".view.setting.SettingActivity" />
+        <service
+            android:name=".virtualshizuku.VirtualShizukuProcessService"
+            android:exported="false"
+            android:process=":vshizuku" />
         <activity
             android:name=".virtualshizuku.VirtualShizukuManagerActivity"
             android:exported="false"

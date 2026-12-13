@@ -22,6 +22,12 @@ public interface VirtualContainer {
     /** Package name of the foreground virtual app, or null if none. */
     String topPackage();
 
+    /** Virtual running processes as "pid uid processName package" lines. */
+    default java.util.List<String> runningProcesses() { return java.util.Collections.emptyList(); }
+
+    /** Virtual running services as "package/class pid processName" lines. */
+    default java.util.List<String> runningServices() { return java.util.Collections.emptyList(); }
+
     /** Map a shell-visible path to the real container-private path. */
     String resolveShellPath(String requestingPackage, String shellPath);
 

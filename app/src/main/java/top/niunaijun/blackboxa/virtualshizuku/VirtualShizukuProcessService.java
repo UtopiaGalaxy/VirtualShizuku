@@ -1,0 +1,198 @@
+package top.niunaijun.blackboxa.virtualshizuku;
+
+import android.app.Service;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.net.LocalServerSocket;
+import android.net.LocalSocket;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import dalvik.system.DexClassLoader;
+import dev.injectadb.api.Capability;
+import dev.injectadb.api.PolicyEngine;
+import dev.injectadb.virtualshizuku.VirtualShell;
+import top.niunaijun.blackbox.BlackBoxCore;
+
+/**
+ * Option 5 architecture: UserService code runs in a dedicated
+ * {@code :vshizuku} process, not in the virtual app's process and not
+ * with host identity. Privileged commands it execs are shadowed by PATH
+ * shims that route back over a unix socket to the VirtualShell here,
+ * policy-checked and audited; nothing reaches real system services.
+ */
+public class VirtualShizukuProcessService extends Service {
+    private static final String TAG = "VirtualShizukuProc";
+    public static final String SOCKET_NAME = "virtualshizuku-shell";
+    public static final int TX_START_USER_SERVICE = 1;
+    public static final int TX_DESTROY_USER_SERVICE = 2;
+
+    private final Map<String, Object> running = new ConcurrentHashMap<>();
+    private VirtualShell shell;
+    private VirtualShizukuManager grants;
+
+    private final Binder binder = new Binder() {
+        @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+                throws RemoteException {
+            if (code == TX_START_USER_SERVICE) {
+                data.enforceInterface("dev.injectadb.VirtualShizukuProcess");
+                Bundle args = data.readInt() != 0 ? Bundle.CREATOR.createFromParcel(data) : null;
+                IBinder serviceBinder = args != null ? startUserService(args) : null;
+                reply.writeNoException();
+                reply.writeInt(serviceBinder != null ? 1 : 0);
+                if (serviceBinder != null) reply.writeStrongBinder(serviceBinder);
+                return true;
+            }
+            if (code == TX_DESTROY_USER_SERVICE) {
+                data.enforceInterface("dev.injectadb.VirtualShizukuProcess");
+                Bundle args = data.readInt() != 0 ? Bundle.CREATOR.createFromParcel(data) : null;
+                if (args != null) running.remove(key(args));
+                reply.writeNoException();
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
+
+    private static String key(Bundle args) {
+        return args.getString("package") + "/" + args.getString("class");
+    }
+
+    @Override public IBinder onBind(Intent intent) { return binder; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        grants = VirtualShizukuManager.init(this);
+        PolicyEngine policy = new PolicyEngine() {
+            @Override public Decision check(String pkg, Capability cap, String detail) {
+                return grants != null && grants.isGranted(pkg) ? Decision.ALLOW : Decision.DENY;
+            }
+            @Override public void audit(String pkg, Capability cap, String detail, Decision d) {
+                Log.i("VirtualShizukuAudit", pkg + " " + cap + " " + d + " " + detail);
+            }
+        };
+        shell = new VirtualShell(new PixelBlackboxContainer(BlackBoxCore.get(), 0), policy, null);
+        installShims();
+        startSocketServer();
+        Log.i(TAG, "dedicated VirtualShizuku process ready, pid=" + android.os.Process.myPid());
+    }
+
+    /** PATH shims for privileged commands; everything else is untouched. */
+    private void installShims() {
+        try {
+            File dir = new File(getFilesDir(), "vshizuku-bin");
+            dir.mkdirs();
+            String apk = getApplicationInfo().sourceDir;
+            String[] commands = {"dumpsys", "pm", "am", "cmd", "settings", "appops",
+                    "input", "screencap", "getprop", "setprop", "service", "wm", "svc"};
+            for (String cmd : commands) {
+                File shim = new File(dir, cmd);
+                try (FileWriter w = new FileWriter(shim)) {
+                    w.write("#!/system/bin/sh\n"
+                            + "exec /system/bin/app_process -cp " + apk + " /system/bin "
+                            + "top.niunaijun.blackboxa.virtualshizuku.ShimMain "
+                            + cmd + " \"$@\"\n");
+                }
+                shim.setExecutable(true, false);
+            }
+            android.system.Os.setenv("PATH",
+                    dir.getAbsolutePath() + ":" + System.getenv("PATH"), true);
+            Log.i(TAG, "shims installed in " + dir);
+        } catch (Throwable t) {
+            Log.w(TAG, "shim install failed: " + t.getMessage());
+        }
+    }
+
+    /** Shim requests: first line package, second line command; reply stdout then exit code line. */
+    private void startSocketServer() {
+        new Thread(() -> {
+            try (LocalServerSocket server = new LocalServerSocket(SOCKET_NAME)) {
+                while (true) {
+                    LocalSocket socket = server.accept();
+                    new Thread(() -> handleShim(socket)).start();
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "socket server failed: " + t.getMessage());
+            }
+        }, "vshizuku-shell-server").start();
+    }
+
+    private void handleShim(LocalSocket socket) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+             OutputStream out = socket.getOutputStream()) {
+            String pkg = reader.readLine();
+            String command = reader.readLine();
+            VirtualShell.Result result = shell.execute(
+                    pkg != null ? pkg : "unknown", command != null ? command : "");
+            out.write(result.stdout.getBytes(StandardCharsets.UTF_8));
+            out.write(result.stderr.getBytes(StandardCharsets.UTF_8));
+            out.write(("\n__VSHIZUKU_EXIT__" + result.exitCode + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        } catch (Throwable t) {
+            Log.w(TAG, "shim handle failed: " + t.getMessage());
+        } finally {
+            try { socket.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private IBinder startUserService(Bundle args) {
+        String pkg = args.getString("package");
+        String className = args.getString("class");
+        try {
+            Object existing = running.get(key(args));
+            if (existing instanceof IBinder) return (IBinder) existing;
+
+            ApplicationInfo info = BlackBoxCore.getBPackageManager()
+                    .getApplicationInfo(pkg, 0, 0);
+            if (info == null) {
+                Log.w(TAG, "no application info for " + pkg);
+                return null;
+            }
+            File optimized = new File(getCodeCacheDir(), "vshizuku-" + pkg);
+            optimized.mkdirs();
+            DexClassLoader loader = new DexClassLoader(info.sourceDir,
+                    optimized.getAbsolutePath(), info.nativeLibraryDir,
+                    getClassLoader());
+            Class<?> clazz = Class.forName(className, true, loader);
+            Context serviceContext = new ContextWrapper(this) {
+                @Override public String getPackageName() { return pkg; }
+                @Override public ClassLoader getClassLoader() { return loader; }
+                @Override public ApplicationInfo getApplicationInfo() { return info; }
+            };
+            Object instance;
+            try {
+                instance = clazz.getDeclaredConstructor(Context.class).newInstance(serviceContext);
+            } catch (NoSuchMethodException e) {
+                instance = clazz.getDeclaredConstructor().newInstance();
+            }
+            IBinder serviceBinder = null;
+            if (instance instanceof IBinder) serviceBinder = (IBinder) instance;
+            else if (instance instanceof android.os.IInterface) {
+                serviceBinder = ((android.os.IInterface) instance).asBinder();
+            }
+            if (serviceBinder != null) running.put(key(args), serviceBinder);
+            Log.i(TAG, "addUserService " + pkg + " " + className + " in dedicated process -> "
+                    + (serviceBinder != null ? "started" : "no binder"));
+            return serviceBinder;
+        } catch (Throwable t) {
+            Log.w(TAG, "startUserService failed " + pkg + " " + className + ": " + t);
+            return null;
+        }
+    }
+}

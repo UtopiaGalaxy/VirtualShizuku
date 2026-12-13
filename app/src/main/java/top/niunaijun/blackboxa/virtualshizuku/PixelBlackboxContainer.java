@@ -99,4 +99,39 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     public String resolveShellPath(String requestingPackage, String shellPath) {
         return shellPath;
     }
+
+    @Override public List<String> runningProcesses() {
+        List<String> out = new ArrayList<>();
+        try {
+            Object am = Class.forName("top.niunaijun.blackbox.BlackBoxCore")
+                    .getMethod("getBActivityManager").invoke(null);
+            Object info = am.getClass().getMethod("getRunningAppProcesses", String.class, int.class)
+                    .invoke(am, "", userId);
+            List<?> list = (List<?>) info.getClass().getField("mAppProcessInfoList").get(info);
+            for (Object proc : list) {
+                Class<?> c = proc.getClass();
+                out.add(c.getField("pid").getInt(proc) + " " + c.getField("uid").getInt(proc)
+                        + " " + c.getField("processName").get(proc));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    @Override public List<String> runningServices() {
+        List<String> out = new ArrayList<>();
+        try {
+            Object am = Class.forName("top.niunaijun.blackbox.BlackBoxCore")
+                    .getMethod("getBActivityManager").invoke(null);
+            Object info = am.getClass().getMethod("getRunningServices", String.class, int.class)
+                    .invoke(am, "", userId);
+            List<?> list = (List<?>) info.getClass().getField("mRunningServiceInfoList").get(info);
+            for (Object svc : list) {
+                Class<?> c = svc.getClass();
+                Object component = c.getField("service").get(svc);
+                String flat = (String) component.getClass().getMethod("flattenToShortString").invoke(component);
+                out.add(flat + " " + c.getField("pid").getInt(svc) + " " + c.getField("process").get(svc));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
 }

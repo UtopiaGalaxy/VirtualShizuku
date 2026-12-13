@@ -34,6 +34,8 @@ public final class VirtualShizukuManager {
 
     private final Context appContext;
     private final VirtualShizukuService service;
+    private final java.util.Map<String, Application> applications =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private VirtualShizukuManager(Context context) {
         // During Application.attachBaseContext in virtual processes,
@@ -63,9 +65,7 @@ public final class VirtualShizukuManager {
         VirtualShell shell = new VirtualShell(container, policy, null);
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         this.service.setRouter(new RemoteTransactRouter(policy));
-        // UserService host (loading service classes in container processes)
-        // is the next integration step; registry stays unset until then,
-        // so addUserService honestly reports not-running.
+        this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));
     }
 
     public static VirtualShizukuManager init(Context context) {
@@ -233,8 +233,73 @@ public final class VirtualShizukuManager {
 
             private void deliver(String packageName, String processName, Application application) {
                 if (packageName == null || application == null) return;
+                applications.put(packageName, application);
                 boolean delivered = BinderDelivery.deliver(application, packageName, service);
                 Log.d(TAG, "binder delivery to " + packageName + " (" + processName + "): " + delivered);
+            }
+        };
+    }
+
+    /**
+     * Option 5: UserService runs in the dedicated :vshizuku process
+     * (VirtualShizukuProcessService), reached over Binder from here.
+     */
+    private volatile android.os.IBinder processBinder;
+
+    private android.os.IBinder bindProcessService() {
+        if (processBinder != null && processBinder.isBinderAlive()) return processBinder;
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        android.content.ServiceConnection connection = new android.content.ServiceConnection() {
+            @Override public void onServiceConnected(android.content.ComponentName name,
+                                                     android.os.IBinder service) {
+                processBinder = service;
+                latch.countDown();
+            }
+            @Override public void onServiceDisconnected(android.content.ComponentName name) {
+                processBinder = null;
+            }
+        };
+        Context host = BlackBoxCore.getContext();
+        Intent intent = new Intent(host, VirtualShizukuProcessService.class);
+        boolean bound = host.bindService(intent, connection, Context.BIND_AUTO_CREATE);
+        if (!bound) {
+            Log.w(TAG, "bind :vshizuku process service failed");
+            return null;
+        }
+        try {
+            latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {}
+        return processBinder;
+    }
+
+    private UserServiceRegistry.Host userServiceHost() {
+        return new UserServiceRegistry.Host() {
+            @Override public Object start(UserServiceRegistry.Args args) throws Exception {
+                android.os.IBinder process = bindProcessService();
+                if (process == null) return null;
+                android.os.Parcel data = android.os.Parcel.obtain();
+                android.os.Parcel reply = android.os.Parcel.obtain();
+                try {
+                    data.writeInterfaceToken("dev.injectadb.VirtualShizukuProcess");
+                    Bundle bundle = new Bundle();
+                    bundle.putString("package", args.packageName);
+                    bundle.putString("class", args.className);
+                    bundle.putString("tag", args.tag);
+                    data.writeInt(1);
+                    bundle.writeToParcel(data, 0);
+                    process.transact(VirtualShizukuProcessService.TX_START_USER_SERVICE,
+                            data, reply, 0);
+                    reply.readException();
+                    if (reply.readInt() == 0) return null;
+                    return reply.readStrongBinder();
+                } finally {
+                    data.recycle();
+                    reply.recycle();
+                }
+            }
+
+            @Override public void destroy(UserServiceRegistry.Args args, Object binder) {
+                Log.i(TAG, "removeUserService " + args.packageName + " " + args.className);
             }
         };
     }

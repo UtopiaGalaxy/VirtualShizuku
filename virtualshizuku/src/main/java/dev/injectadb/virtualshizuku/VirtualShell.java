@@ -281,8 +281,55 @@ public final class VirtualShell {
             return ok(sb.toString());
         }
         if (args.length > 0 && args[0].equals("activity")) {
+            String sub = args.length > 1 ? args[1] : "";
+            if (sub.equals("services")) {
+                StringBuilder sb = new StringBuilder("ACTIVITY MANAGER SERVICES (dumpsys activity services)\n");
+                int i = 0;
+                for (String svc : container.runningServices()) {
+                    String[] parts = svc.split(" ");
+                    sb.append("  * ServiceRecord{").append(Integer.toHexString(svc.hashCode()))
+                      .append(" u0 ").append(parts[0]).append("}\n")
+                      .append("    intent={act=android.intent.action.MAIN cmp=").append(parts[0]).append("}\n")
+                      .append("    packageName=").append(parts[0].split("/")[0])
+                      .append(" processName=").append(parts.length > 2 ? parts[2] : parts[0].split("/")[0])
+                      .append("\n    app=ProcessRecord{").append(Integer.toHexString(i++))
+                      .append(" ").append(parts.length > 1 ? parts[1] : "0").append(":")
+                      .append(parts.length > 2 ? parts[2] : "").append("/u0a0}\n");
+                }
+                return ok(sb.toString());
+            }
+            if (sub.equals("lru") || sub.equals("processes")) {
+                StringBuilder sb = new StringBuilder("ACTIVITY MANAGER LRU PROCESSES (dumpsys activity lru)\n");
+                int i = 0;
+                for (String proc : container.runningProcesses()) {
+                    String[] parts = proc.split(" ");
+                    sb.append("  #").append(i++).append(": fg  TOP  ")
+                      .append(parts.length > 2 ? parts[2] : "").append(" pid=")
+                      .append(parts.length > 0 ? parts[0] : "0")
+                      .append(" uid=").append(parts.length > 1 ? parts[1] : "0").append("\n");
+                }
+                return ok(sb.toString());
+            }
             String top = container.topPackage();
             return ok("topResumedActivity=" + (top == null ? "null" : top) + "\n");
+        }
+        if (args.length > 0 && args[0].equals("meminfo")) {
+            String target = args.length > 1 ? args[1] : null;
+            StringBuilder sb = new StringBuilder();
+            for (String proc : container.runningProcesses()) {
+                String[] parts = proc.split(" ");
+                String name = parts.length > 2 ? parts[2] : "";
+                if (target != null && !name.startsWith(target)) continue;
+                sb.append("** MEMINFO in pid ").append(parts.length > 0 ? parts[0] : "0")
+                  .append(" [").append(name).append("] **\n")
+                  .append("                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap\n")
+                  .append("                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free\n")
+                  .append("                ------   ------   ------   ------   ------   ------   ------   ------\n")
+                  .append("  Native Heap        0        0        0        0        0        0        0        0\n")
+                  .append("  Dalvik Heap        0        0        0        0        0        0        0        0\n")
+                  .append("        TOTAL        0        0        0        0        0        0        0        0\n");
+            }
+            return ok(sb.toString());
         }
         return unsupported("dumpsys " + dev.injectadb.api.Compat.join(" ", args));
     }
