@@ -9,7 +9,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     ndkVersion = "29.0.13846066"
     defaultConfig {
-        applicationId "io.lq.pixelbox"
+        applicationId "io.lq.vshizuku"
         minSdk rootProject.ext.minSdk
         targetSdk rootProject.ext.targetSdkVersion
         versionCode rootProject.ext.versionCode
@@ -28,9 +28,27 @@ android {
         }
     }
 
-    buildTypes {
+    signingConfigs {
         release {
-            signingConfig signingConfigs.debug
+            def ksProps = new Properties()
+            def ksFile = rootProject.file('keystore.properties')
+            if (ksFile.exists()) ksProps.load(new FileInputStream(ksFile))
+            storeFile file(ksProps.getProperty('storeFile', System.getenv('KEYSTORE_FILE') ?: 'release.keystore'))
+            storePassword ksProps.getProperty('storePassword', System.getenv('KEYSTORE_PASSWORD') ?: '')
+            keyAlias ksProps.getProperty('keyAlias', System.getenv('KEY_ALIAS') ?: 'vshizuku')
+            keyPassword ksProps.getProperty('keyPassword', System.getenv('KEY_PASSWORD') ?: '')
+        }
+    }
+    buildTypes {
+        debug {
+            // Fixed signing when a keystore is present so updates install
+            // over previous builds; otherwise the default debug key.
+            if (rootProject.file('release.keystore').exists() || System.getenv('KEYSTORE_FILE')) {
+                signingConfig signingConfigs.release
+            }
+        }
+        release {
+            signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -55,7 +73,7 @@ android {
     }
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach { output ->
-            output.outputFileName = "BlackBox_${variant.versionName}_${output.baseName}.apk"
+            output.outputFileName = "VirtualShizuku_${variant.versionName}_${output.baseName}.apk"
         }
     }
 }

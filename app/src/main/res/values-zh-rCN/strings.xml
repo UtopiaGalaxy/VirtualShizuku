@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PixelBox</string>
+    <string name="app_name">VShizuku</string>
     <string name="loading">加载中…</string>
     <string name="choose">手动选择</string>
     <string name="choose_app">选择应用</string>
