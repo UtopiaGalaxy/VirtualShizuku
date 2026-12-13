@@ -42,6 +42,14 @@ static std::vector<std::string> g_blockedDomains;
 static int (*orig_connect)(int, const struct sockaddr *, socklen_t) = nullptr;
 static int (*orig_getaddrinfo)(const char *, const char *, const struct addrinfo *,
                                struct addrinfo **) = nullptr;
+// Android's libcore uses android_getaddrinfofornet() rather than the plain getaddrinfo()
+// symbol, so the DNS blocklist has to cover this entry point as well.
+static int (*orig_android_getaddrinfofornet)(const char *, const char *,
+                                             const struct addrinfo *, unsigned, unsigned,
+                                             struct addrinfo **) = nullptr;
+static int (*orig_android_getaddrinfofornetcontext)(const char *, const char *,
+                                                    const struct addrinfo *, const void *,
+                                                    struct addrinfo **) = nullptr;
 static ssize_t (*orig_sendto)(int, const void *, size_t, int,
                               const struct sockaddr *, socklen_t) = nullptr;
 
@@ -359,25 +367,49 @@ static int hooked_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     return orig_connect(fd, addr, len);
 }
 
+static int dns_block_result(const char *node) {
+    if (node == nullptr) return 0;
+    if (domain_blocked(node)) {
+        return EAI_NONAME;
+    }
+    if (g_blockAll.load(std::memory_order_relaxed) && !is_local_name(node)) {
+        bool proxyHost = false;
+        {
+            std::lock_guard<std::mutex> lock(g_configMutex);
+            proxyHost = !g_proxyHost.empty() && strcmp(node, g_proxyHost.c_str()) == 0;
+        }
+        if (!proxyHost) {
+            return EAI_FAIL;
+        }
+    }
+    return 0;
+}
+
 static int hooked_getaddrinfo(const char *node, const char *service,
                               const struct addrinfo *hints, struct addrinfo **res) {
     install_hooks();
-    if (node != nullptr) {
-        if (domain_blocked(node)) {
-            return EAI_NONAME;
-        }
-        if (g_blockAll.load(std::memory_order_relaxed) && !is_local_name(node)) {
-            bool proxyHost = false;
-            {
-                std::lock_guard<std::mutex> lock(g_configMutex);
-                proxyHost = !g_proxyHost.empty() && strcmp(node, g_proxyHost.c_str()) == 0;
-            }
-            if (!proxyHost) {
-                return EAI_FAIL;
-            }
-        }
-    }
+    int blocked = dns_block_result(node);
+    if (blocked != 0) return blocked;
     return orig_getaddrinfo(node, service, hints, res);
+}
+
+static int hooked_android_getaddrinfofornet(const char *node, const char *service,
+                                            const struct addrinfo *hints, unsigned netId,
+                                            unsigned mark, struct addrinfo **res) {
+    install_hooks();
+    int blocked = dns_block_result(node);
+    if (blocked != 0) return blocked;
+    return orig_android_getaddrinfofornet(node, service, hints, netId, mark, res);
+}
+
+static int hooked_android_getaddrinfofornetcontext(const char *node, const char *service,
+                                                   const struct addrinfo *hints,
+                                                   const void *netContext,
+                                                   struct addrinfo **res) {
+    install_hooks();
+    int blocked = dns_block_result(node);
+    if (blocked != 0) return blocked;
+    return orig_android_getaddrinfofornetcontext(node, service, hints, netContext, res);
 }
 
 static ssize_t hooked_sendto(int fd, const void *buf, size_t len, int flags,
@@ -405,6 +437,9 @@ static void install_hooks() {
         }
         void *connectSymbol = xdl_dsym(handle, "connect", nullptr);
         void *getaddrinfoSymbol = xdl_dsym(handle, "getaddrinfo", nullptr);
+        void *androidGetaddrinfoSymbol = xdl_dsym(handle, "android_getaddrinfofornet", nullptr);
+        void *androidGetaddrinfoContextSymbol =
+                xdl_dsym(handle, "android_getaddrinfofornetcontext", nullptr);
         void *sendtoSymbol = xdl_dsym(handle, "sendto", nullptr);
         if (connectSymbol != nullptr) {
             DobbyHook(connectSymbol, (void *) hooked_connect, (void **) &orig_connect);
@@ -412,6 +447,15 @@ static void install_hooks() {
         if (getaddrinfoSymbol != nullptr) {
             DobbyHook(getaddrinfoSymbol, (void *) hooked_getaddrinfo,
                       (void **) &orig_getaddrinfo);
+        }
+        if (androidGetaddrinfoSymbol != nullptr) {
+            DobbyHook(androidGetaddrinfoSymbol, (void *) hooked_android_getaddrinfofornet,
+                      (void **) &orig_android_getaddrinfofornet);
+        }
+        if (androidGetaddrinfoContextSymbol != nullptr) {
+            DobbyHook(androidGetaddrinfoContextSymbol,
+                      (void *) hooked_android_getaddrinfofornetcontext,
+                      (void **) &orig_android_getaddrinfofornetcontext);
         }
         if (sendtoSymbol != nullptr) {
             DobbyHook(sendtoSymbol, (void *) hooked_sendto, (void **) &orig_sendto);

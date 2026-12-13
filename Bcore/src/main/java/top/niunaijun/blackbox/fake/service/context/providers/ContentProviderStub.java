@@ -94,6 +94,9 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
             if (result instanceof Cursor) {
                 return ProviderScopeFilter.apply(privacy, prepared, (Cursor) result);
             }
+            if (result == null && privacy != null && privacy.silentGrant) {
+                return ProviderScopeFilter.emptyResult(prepared);
+            }
             return result;
         }
         

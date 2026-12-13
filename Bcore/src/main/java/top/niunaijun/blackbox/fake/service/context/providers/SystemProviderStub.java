@@ -84,6 +84,9 @@ public class SystemProviderStub extends ClassInvocationStub implements BContentP
                 }
                 return filtered;
             }
+            if (result == null && privacy != null && privacy.silentGrant) {
+                return ProviderScopeFilter.emptyResult(prepared);
+            }
             return result;
         }
         

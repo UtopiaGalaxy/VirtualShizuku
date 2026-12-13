@@ -141,6 +141,12 @@ public class IOCore {
                     // files the user explicitly mapped into it.
                     File scope = BEnvironment.getStorageScopeDir(packageName, BlackBoxCore.getUserId());
                     FileUtils.mkdirs(scope.getAbsolutePath());
+                    // Create the standard top level directories so a file manager sees an
+                    // empty, normal-looking storage instead of a missing Download/Pictures.
+                    for (String dir : new String[]{"Download", "Pictures", "DCIM", "Movies",
+                            "Music", "Documents", "Android/data", "Android/media"}) {
+                        FileUtils.mkdirs(new File(scope, dir).getAbsolutePath());
+                    }
                     rule.put("/sdcard", scope.getAbsolutePath());
                     rule.put("/mnt/sdcard", scope.getAbsolutePath());
                     rule.put(String.format("/storage/emulated/%d", systemUserId), scope.getAbsolutePath());

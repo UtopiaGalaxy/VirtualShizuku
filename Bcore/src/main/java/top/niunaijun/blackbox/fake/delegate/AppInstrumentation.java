@@ -115,6 +115,10 @@ public final class AppInstrumentation extends BaseInstrumentationDelegate implem
         ActivityManagerCompat.setActivityOrientation(activity, info.screenOrientation);
         try {
             top.niunaijun.blackbox.privacy.PrivacyRuntime.onActivityCreated(activity);
+            if (top.niunaijun.blackbox.privacy.PrivacyRuntime.policy().forceFlagSecure) {
+                activity.getWindow().addFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            }
         } catch (Throwable ignored) {
         }
     }
