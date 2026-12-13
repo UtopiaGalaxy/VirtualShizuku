@@ -44,6 +44,11 @@ object AppManager {
         try {
             mBlackBoxLoader.attachBaseContext(context)
             mBlackBoxLoader.addLifecycleCallback()
+            try {
+                top.niunaijun.blackboxa.virtualshizuku.VirtualShizukuManager.init(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error initializing VirtualShizuku: ${e.message}")
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error in doAttachBaseContext: ${e.message}")
             

@@ -1,0 +1,347 @@
+package dev.injectadb.virtualshizuku.android;
+
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+
+import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.VirtualShell;
+import dev.injectadb.virtualshizuku.router.RemoteTransactRouter;
+import dev.injectadb.virtualshizuku.userservice.UserServiceRegistry;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * VirtualShizuku server binder: impersonates IShizukuService inside the
+ * container. One instance lives in the host process; it is delivered to
+ * virtual apps through their ShizukuProvider (see BinderDelivery).
+ *
+ * Identity model: callers are virtual packages, identified by the package
+ * name they attach with (cross-checked by the integration layer against
+ * the container's process table; Binder.getCallingUid() alone is the host
+ * app uid inside a sandbox and must not be trusted as app identity).
+ */
+public final class VirtualShizukuService extends Binder {
+
+    /** Permission grants, persisted by the integration layer. */
+    public interface PermissionStore {
+        boolean isGranted(String packageName);
+        void setGranted(String packageName, boolean granted);
+    }
+
+    /** Asks the user (host UI) to approve a package. Result via callback. */
+    public interface PermissionPrompter {
+        void prompt(String packageName, int requestCode);
+    }
+
+    /**
+     * Routes transactRemote (BinderWrapper) calls. Implementations must
+     * dispatch by target descriptor to virtual services / policy-filtered
+     * proxies. Blindly forwarding to the real system service would leak
+     * host identity and bypass container virtualization, so the default
+     * implementation denies.
+     */
+    public interface RemoteTransactHandler {
+        boolean transact(String packageName, IBinder target, int code,
+                         Parcel data, Parcel reply, int flags) throws RemoteException;
+    }
+
+    private final VirtualShell shell;
+    private final PermissionStore permissions;
+    private final PermissionPrompter prompter;
+    private final RemoteTransactHandler remoteTransact;
+    private final Map<String, IBinder> clients = new ConcurrentHashMap<>();
+    private final Map<Integer, String> pidToPackage = new ConcurrentHashMap<>();
+    private final Map<String, String> properties = new ConcurrentHashMap<>();
+    private final Set<String> rationaleShown = new HashSet<>();
+    private volatile RemoteTransactRouter router;
+    private volatile UserServiceRegistry userServices;
+
+    public void setRouter(RemoteTransactRouter router) { this.router = router; }
+    public void setUserServiceRegistry(UserServiceRegistry r) { this.userServices = r; }
+
+    public VirtualShizukuService(VirtualShell shell, PermissionStore permissions,
+                                 PermissionPrompter prompter, RemoteTransactHandler remoteTransact) {
+        this.shell = shell;
+        this.permissions = permissions;
+        this.prompter = prompter;
+        this.remoteTransact = remoteTransact != null ? remoteTransact : (pkg, t, c, d, r, f) -> false;
+        attachInterface(null, ShizukuProtocol.DESCRIPTOR);
+    }
+
+    /** Called by host UI after the user decides on a permission prompt. */
+    public void onPermissionDecision(String packageName, int requestCode, boolean allowed) {
+        if (allowed) permissions.setGranted(packageName, true);
+        IBinder client = clients.get(packageName);
+        if (client == null) return;
+        Parcel data = Parcel.obtain();
+        try {
+            data.writeInterfaceToken("moe.shizuku.server.IShizukuApplication");
+            data.writeInt(requestCode);
+            Bundle bundle = new Bundle();
+            bundle.putBoolean(ShizukuProtocol.KEY_PERMISSION_REPLY_ALLOWED, allowed);
+            bundle.putBoolean(ShizukuProtocol.KEY_PERMISSION_REPLY_ONETIME, false);
+            data.writeInt(1);
+            bundle.writeToParcel(data, 0);
+            client.transact(ShizukuProtocol.TX_APP_DISPATCH_PERMISSION_RESULT, data, null, FLAG_ONEWAY);
+        } catch (RemoteException ignored) {
+        } finally {
+            data.recycle();
+        }
+    }
+
+    private String callingPackage() {
+        String pkg = pidToPackage.get(Binder.getCallingPid());
+        return pkg != null ? pkg : "unknown";
+    }
+
+    private void enforceGranted(String pkg) {
+        if (!permissions.isGranted(pkg)) {
+            throw new SecurityException("VirtualShizuku permission not granted for " + pkg);
+        }
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+        switch (code) {
+            case ShizukuProtocol.TX_TRANSACT_REMOTE: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                String pkg = callingPackage();
+                enforceGranted(pkg);
+                IBinder target = data.readStrongBinder();
+                int targetCode = data.readInt();
+                int targetFlags = data.readInt(); // v13 client writes flags
+                Parcel inner = Parcel.obtain();
+                try {
+                    inner.appendFrom(data, data.dataPosition(), data.dataAvail());
+                    boolean handled = false;
+                    if (router != null && target != null) {
+                        RemoteTransactRouter.Outcome outcome = router.route(pkg,
+                                target.getInterfaceDescriptor(), targetCode, inner, reply, targetFlags);
+                        handled = outcome == RemoteTransactRouter.Outcome.HANDLED;
+                    }
+                    if (!handled) {
+                        handled = remoteTransact.transact(pkg, target, targetCode, inner, reply, targetFlags);
+                    }
+                    if (!handled) {
+                        reply.writeException(new SecurityException(
+                                "VirtualShizuku: remote transact not routed yet: "
+                                        + (target != null ? target.getInterfaceDescriptor() : "null")));
+                    }
+                } finally {
+                    inner.recycle();
+                }
+                return true;
+            }
+            case ShizukuProtocol.TX_GET_VERSION:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                reply.writeNoException();
+                reply.writeInt(ShizukuProtocol.SERVER_VERSION);
+                return true;
+            case ShizukuProtocol.TX_GET_UID:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                reply.writeNoException();
+                reply.writeInt(ShizukuProtocol.VIRTUAL_SHELL_UID);
+                return true;
+            case ShizukuProtocol.TX_CHECK_PERMISSION: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                data.readString();
+                reply.writeNoException();
+                reply.writeInt(permissions.isGranted(callingPackage()) ? 0 : -1);
+                return true;
+            }
+            case ShizukuProtocol.TX_NEW_PROCESS: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                String pkg = callingPackage();
+                enforceGranted(pkg);
+                String[] cmd = data.createStringArray();
+                data.createStringArray(); // env, accepted and ignored for now
+                data.readString();        // dir
+                String commandLine = cmd != null ? String.join(" ", cmd) : "";
+                // Strip a leading shell invocation: sh -c '...'
+                if (cmd != null && cmd.length >= 3 && (cmd[0].endsWith("sh")) && cmd[1].equals("-c")) {
+                    commandLine = cmd[2];
+                }
+                ShellCommandHandler.ShellResult result = shell.execute(pkg, commandLine);
+                reply.writeNoException();
+                reply.writeStrongBinder(new RemoteProcessStub(result));
+                return true;
+            }
+            case ShizukuProtocol.TX_GET_SELINUX_CONTEXT:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                reply.writeNoException();
+                reply.writeString(ShizukuProtocol.SELINUX_CONTEXT);
+                return true;
+            case ShizukuProtocol.TX_GET_SYSTEM_PROPERTY: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                String name = data.readString();
+                String def = data.readString();
+                reply.writeNoException();
+                reply.writeString(properties.getOrDefault(name, def != null ? def : ""));
+                return true;
+            }
+            case ShizukuProtocol.TX_SET_SYSTEM_PROPERTY: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                enforceGranted(callingPackage());
+                String name = data.readString();
+                String value = data.readString();
+                if (name != null) properties.put(name, value != null ? value : "");
+                reply.writeNoException();
+                return true;
+            }
+            case ShizukuProtocol.TX_ADD_USER_SERVICE:
+            case ShizukuProtocol.TX_REMOVE_USER_SERVICE: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                String pkg = callingPackage();
+                enforceGranted(pkg);
+                IBinder connection = data.readStrongBinder();
+                Bundle args = data.readInt() != 0 ? Bundle.CREATOR.createFromParcel(data) : null;
+                int result = -1;
+                if (userServices != null && args != null) {
+                    UserServiceRegistry.Args ua = parseUserServiceArgs(pkg, args);
+                    if (code == ShizukuProtocol.TX_ADD_USER_SERVICE) {
+                        result = userServices.add(ua);
+                        Object binder = userServices.binderFor(ua);
+                        if (result >= 0 && binder instanceof IBinder && connection != null) {
+                            sendUserServiceConnected(connection, (IBinder) binder);
+                        }
+                    } else {
+                        result = userServices.remove(ua);
+                    }
+                }
+                reply.writeNoException();
+                reply.writeInt(result);
+                return true;
+            }
+            case ShizukuProtocol.TX_REQUEST_PERMISSION: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                int requestCode = data.readInt();
+                String pkg = callingPackage();
+                if (permissions.isGranted(pkg)) {
+                    onPermissionDecision(pkg, requestCode, true);
+                } else if (prompter != null) {
+                    rationaleShown.add(pkg);
+                    prompter.prompt(pkg, requestCode);
+                } else {
+                    onPermissionDecision(pkg, requestCode, false);
+                }
+                reply.writeNoException();
+                return true;
+            }
+            case ShizukuProtocol.TX_CHECK_SELF_PERMISSION:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                reply.writeNoException();
+                reply.writeInt(permissions.isGranted(callingPackage()) ? 1 : 0);
+                return true;
+            case ShizukuProtocol.TX_SHOULD_SHOW_RATIONALE:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                reply.writeNoException();
+                reply.writeInt(rationaleShown.contains(callingPackage()) ? 1 : 0);
+                return true;
+            case ShizukuProtocol.TX_ATTACH_APPLICATION:
+            case ShizukuProtocol.TX_ATTACH_APPLICATION_V12: {
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                IBinder client = data.readStrongBinder();
+                String pkg;
+                if (code == ShizukuProtocol.TX_ATTACH_APPLICATION) {
+                    Bundle args = data.readInt() != 0 ? Bundle.CREATOR.createFromParcel(data) : null;
+                    pkg = args != null ? args.getString(ShizukuProtocol.KEY_ATTACH_PACKAGE) : null;
+                } else {
+                    pkg = data.readString();
+                }
+                if (pkg == null) pkg = "unknown";
+                if (client != null) clients.put(pkg, client);
+                pidToPackage.put(Binder.getCallingPid(), pkg);
+                reply.writeNoException();
+                if (client != null) sendBindApplication(client, pkg);
+                return true;
+            }
+            case ShizukuProtocol.TX_IS_HIDDEN:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                data.readInt();
+                reply.writeNoException();
+                reply.writeInt(0);
+                return true;
+            case ShizukuProtocol.TX_GET_FLAGS_FOR_UID:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                data.readInt(); data.readInt();
+                reply.writeNoException();
+                reply.writeInt(0);
+                return true;
+            case ShizukuProtocol.TX_UPDATE_FLAGS_FOR_UID:
+            case ShizukuProtocol.TX_DISPATCH_PACKAGE_CHANGED:
+            case ShizukuProtocol.TX_DISPATCH_PERMISSION_RESULT:
+            case ShizukuProtocol.TX_ATTACH_USER_SERVICE:
+            case ShizukuProtocol.TX_EXIT:
+                // Accepted no-ops: exit() must never kill the host process.
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                if (reply != null) reply.writeNoException();
+                return true;
+            default:
+                return super.onTransact(code, data, reply, flags);
+        }
+    }
+
+    private UserServiceRegistry.Args parseUserServiceArgs(String pkg, Bundle args) {
+        UserServiceRegistry.Args ua = new UserServiceRegistry.Args();
+        ua.packageName = pkg;
+        android.content.ComponentName component =
+                args.getParcelable("shizuku:user-service-arg-component");
+        ua.className = component != null ? component.getClassName() : null;
+        ua.tag = args.getString("shizuku:user-service-arg-tag");
+        ua.versionCode = args.getInt("shizuku:user-service-arg-version-code", 0);
+        ua.daemon = args.getBoolean("shizuku:user-service-arg-daemon", false);
+        ua.noCreate = args.getBoolean("shizuku:user-service-arg-no-create", false);
+        ua.remove = args.getBoolean("shizuku:user-service-remove", false);
+        ua.processNameSuffix = args.getString("shizuku:user-service-arg-process-name");
+        return ua;
+    }
+
+    private void sendUserServiceConnected(IBinder connection, IBinder service) {
+        Parcel data = Parcel.obtain();
+        try {
+            data.writeInterfaceToken("moe.shizuku.server.IShizukuServiceConnection");
+            data.writeStrongBinder(service);
+            connection.transact(1, data, null, FLAG_ONEWAY); // connected(IBinder)
+        } catch (RemoteException ignored) {
+        } finally {
+            data.recycle();
+        }
+    }
+
+    private void sendBindApplication(IBinder client, String pkg) {
+        Parcel data = Parcel.obtain();
+        try {
+            data.writeInterfaceToken("moe.shizuku.server.IShizukuApplication");
+            Bundle bundle = new Bundle();
+            bundle.putInt(ShizukuProtocol.KEY_REPLY_VERSION, ShizukuProtocol.SERVER_VERSION);
+            bundle.putInt(ShizukuProtocol.KEY_REPLY_PATCH_VERSION, ShizukuProtocol.SERVER_PATCH_VERSION);
+            bundle.putInt(ShizukuProtocol.KEY_REPLY_UID, ShizukuProtocol.VIRTUAL_SHELL_UID);
+            bundle.putString(ShizukuProtocol.KEY_REPLY_SECONTEXT, ShizukuProtocol.SELINUX_CONTEXT);
+            bundle.putBoolean(ShizukuProtocol.KEY_REPLY_PERMISSION_GRANTED, permissions.isGranted(pkg));
+            bundle.putBoolean(ShizukuProtocol.KEY_REPLY_SHOULD_SHOW_RATIONALE, rationaleShown.contains(pkg));
+            data.writeInt(1);
+            bundle.writeToParcel(data, 0);
+            client.transact(ShizukuProtocol.TX_APP_BIND_APPLICATION, data, null, FLAG_ONEWAY);
+        } catch (RemoteException ignored) {
+        } finally {
+            data.recycle();
+        }
+    }
+
+    /** In-memory permission store for bring-up; integration persists it. */
+    public static final class InMemoryPermissionStore implements PermissionStore {
+        private final Set<String> granted = new HashSet<>();
+        private final Map<String, Boolean> unused = new HashMap<>();
+        public boolean isGranted(String packageName) { return granted.contains(packageName); }
+        public void setGranted(String packageName, boolean g) {
+            if (g) granted.add(packageName); else granted.remove(packageName);
+        }
+    }
+}

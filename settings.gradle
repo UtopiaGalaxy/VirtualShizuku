@@ -29,3 +29,7 @@ include ':app'
 include(":black-reflection")
 include(":compiler")
 include ':Bcore'
+
+include ':injectadb-api'
+include ':virtualshizuku'
+include ':virtualshizuku-android'
