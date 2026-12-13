@@ -7,7 +7,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     defaultConfig {
-        minSdk 29
+        minSdk rootProject.ext.minSdk
     }
 
     compileOptions {
