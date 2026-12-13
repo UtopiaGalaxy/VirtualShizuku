@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="virtual_shizuku_manager">VirtualShizuku 管理</string>
+    <string name="virtual_shizuku_running">VirtualShizuku 正在运行</string>
+    <string name="virtual_shizuku_not_running">VirtualShizuku 未运行</string>
+    <string name="virtual_shizuku_requires_android6">需要 Android 6 或更高版本</string>
+    <string name="virtual_shizuku_status_summary">API 13 · uid 2000 (shell) · 已授权 %1$d 个应用</string>
+    <string name="virtual_shizuku_authorized_apps">已授权应用</string>
+    <string name="virtual_shizuku_no_apps">未检测到 Shizuku 应用</string>
+    <string name="virtual_shizuku_no_apps_summary">把使用 Shizuku 的应用装进容器后，回到这里授权</string>
+    <string name="virtual_shizuku_space">空间 %1$d</string>
+</resources>

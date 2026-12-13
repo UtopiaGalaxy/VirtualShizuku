@@ -39,7 +39,10 @@ public final class VirtualShizukuManager {
     private final SharedPreferences prefs;
 
     private VirtualShizukuManager(Context context) {
-        this.appContext = context.getApplicationContext();
+        // During Application.attachBaseContext in virtual processes,
+        // getApplicationContext() is still null; the base context works.
+        Context app = context.getApplicationContext();
+        this.appContext = app != null ? app : context;
         this.prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
         VirtualShizukuService.PermissionStore store = new VirtualShizukuService.PermissionStore() {
