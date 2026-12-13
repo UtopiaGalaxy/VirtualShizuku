@@ -96,6 +96,10 @@ public final class SensorScope {
         // SystemSensorManager
         setListField(manager, "mFullSensorsList", empty);
         setListField(manager, "mFullDynamicSensorsList", empty);
+        // If the field is final on this ROM the replacement above may fail; clear the original
+        // collections as a second line of defence.
+        clearContainerField(manager, "mFullSensorsList");
+        clearContainerField(manager, "mFullDynamicSensorsList");
         clearContainerField(manager, "mHandleToSensor");
         clearContainerField(manager, "mSensorListeners");
         clearContainerField(manager, "mTriggerListeners");
@@ -104,6 +108,9 @@ public final class SensorScope {
         setListField(manager, "mSensorList", empty);
         setListField(manager, "mFullSensorList", empty);
         setListField(manager, "mDynamicSensorList", empty);
+        clearContainerField(manager, "mSensorList");
+        clearContainerField(manager, "mFullSensorList");
+        clearContainerField(manager, "mDynamicSensorList");
     }
 
     private static <T> void setListField(Object target, String name, List<T> value) {

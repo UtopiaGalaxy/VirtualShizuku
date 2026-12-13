@@ -57,6 +57,7 @@ int BoxCore::getCallingUid(JNIEnv *env, int orig) {
 }
 
 jstring BoxCore::normalizePath(JNIEnv *env, jstring path) {
+    if (path == nullptr || VMEnv.normalizePath == nullptr) return path;
     env = ensureEnvCreated();
     return (jstring) env->CallStaticObjectMethod(VMEnv.NativeCoreClass,
                                                  VMEnv.normalizePath, path);

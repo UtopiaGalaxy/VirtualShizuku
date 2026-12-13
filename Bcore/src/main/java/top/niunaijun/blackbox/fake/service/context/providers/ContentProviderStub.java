@@ -85,8 +85,7 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
                 result = method.invoke(mBase, args);
             } catch (Throwable t) {
                 Throwable cause = t.getCause() != null ? t.getCause() : t;
-                if (cause instanceof SecurityException && privacy != null
-                        && privacy.silentGrant) {
+                if (privacy != null && privacy.silentGrant) {
                     return ProviderScopeFilter.emptyResult(prepared);
                 }
                 throw cause;

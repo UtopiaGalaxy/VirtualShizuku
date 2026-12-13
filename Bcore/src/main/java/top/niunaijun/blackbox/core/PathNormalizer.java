@@ -121,7 +121,12 @@ public final class PathNormalizer {
 
     private static void add(List<Rule> rules, String oldPrefix, String newPrefix) {
         if (TextUtils.isEmpty(oldPrefix) || TextUtils.isEmpty(newPrefix)) return;
-        rules.add(new Rule(oldPrefix, newPrefix));
+        while (oldPrefix.endsWith("/")) {
+            oldPrefix = oldPrefix.substring(0, oldPrefix.length() - 1);
+        }
+        if (!oldPrefix.isEmpty()) {
+            rules.add(new Rule(oldPrefix, newPrefix));
+        }
     }
 
     private static String absolute(File file) {
