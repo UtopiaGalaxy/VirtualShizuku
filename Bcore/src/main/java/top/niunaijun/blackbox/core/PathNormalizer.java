@@ -30,11 +30,15 @@ public final class PathNormalizer {
     public static String normalize(String path) {
         if (TextUtils.isEmpty(path)) return path;
         String packageName = currentPackageName();
-        if (TextUtils.isEmpty(packageName)) return path;
         int userId = currentUserId();
         int hostUserId = hostUserId();
-        List<Rule> rules = new ArrayList<>();
         String storage = "/storage/emulated/" + hostUserId;
+        // First use the path layout itself. This works even if the activity thread has not been
+        // fully initialised yet and avoids depending on package-name detection.
+        String generic = normalizeEnginePath(path, storage, hostUserId);
+        if (!generic.equals(path)) return generic;
+        if (TextUtils.isEmpty(packageName)) return path;
+        List<Rule> rules = new ArrayList<>();
 
         String virtualRoot = absolute(BEnvironment.getVirtualRoot());
         if (virtualRoot != null) {
@@ -73,6 +77,59 @@ public final class PathNormalizer {
             }
         }
         return path;
+    }
+
+    private static String normalizeEnginePath(String path, String storage, int hostUserId) {
+        String marker = "/blackbox/";
+        int index = path.indexOf(marker);
+        if (index < 0) return path;
+        String rest = path.substring(index + marker.length());
+
+        if (rest.startsWith("scopes/storage/")) {
+            String tail = rest.substring("scopes/storage/".length());
+            int slash = tail.indexOf('/');
+            // tail is <userId>/<package>[/...]; drop both ids, keep the suffix after package.
+            if (slash > 0) {
+                String afterUser = tail.substring(slash + 1);
+                int next = afterUser.indexOf('/');
+                return storage + (next < 0 ? "" : afterUser.substring(next));
+            }
+            return storage;
+        }
+        if (rest.startsWith("data/user/")) {
+            String mapped = dataPath(rest.substring("data/user/".length()),
+                    "/data/user/" + hostUserId + "/");
+            return mapped == null ? path : mapped;
+        }
+        if (rest.startsWith("data/user_de/")) {
+            String mapped = dataPath(rest.substring("data/user_de/".length()),
+                    "/data/user_de/" + hostUserId + "/");
+            return mapped == null ? path : mapped;
+        }
+        if (rest.startsWith("data/app/")) {
+            String tail = rest.substring("data/app/".length());
+            int slash = tail.indexOf('/');
+            return "/data/app/" + (slash < 0 ? tail : tail.substring(0, slash))
+                    + (slash < 0 ? "" : tail.substring(slash));
+        }
+        if (rest.startsWith("storage/emulated/")) {
+            String tail = rest.substring("storage/emulated/".length());
+            int slash = tail.indexOf('/');
+            return storage + (slash < 0 ? "" : tail.substring(slash));
+        }
+        return path;
+    }
+
+    /** value is <userId>/<package>[/...] */
+    private static String dataPath(String value, String targetPrefix) {
+        int userSlash = value.indexOf('/');
+        if (userSlash <= 0) return null;
+        String afterUser = value.substring(userSlash + 1);
+        int packageSlash = afterUser.indexOf('/');
+        String packageName = packageSlash < 0 ? afterUser : afterUser.substring(0, packageSlash);
+        if (TextUtils.isEmpty(packageName)) return null;
+        String suffix = packageSlash < 0 ? "" : afterUser.substring(packageSlash);
+        return targetPrefix + packageName + suffix;
     }
 
     private static void addVirtualRootRules(List<Rule> rules, String virtualRoot,
