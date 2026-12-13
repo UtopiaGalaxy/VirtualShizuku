@@ -78,45 +78,37 @@ public final class PathNormalizer {
     private static void addVirtualRootRules(List<Rule> rules, String virtualRoot,
                                             String packageName, int userId, int hostUserId,
                                             String storage) {
-        // Storage scope: the virtual /sdcard is this per-app directory.
-        add(rules, virtualRoot + "/scopes/storage/" + userId + "/" + packageName, storage);
-        // App data / DE data / installed code.
-        add(rules, virtualRoot + "/data/user/" + userId + "/" + packageName,
-                "/data/user/" + hostUserId + "/" + packageName);
-        add(rules, virtualRoot + "/data/user_de/" + userId + "/" + packageName,
-                "/data/user_de/" + hostUserId + "/" + packageName);
-        add(rules, virtualRoot + "/data/app/" + packageName, "/data/app/" + packageName);
-        add(rules, virtualRoot + "/storage/emulated/" + userId, storage);
-
-        // On some devices getCacheDir() returns /data/user/0/... while the canonical path is
-        // /data/data/...; register both spellings.
-        if (virtualRoot.startsWith("/data/user/")) {
-            add(rules, "/data/data/" + virtualRoot.substring("/data/user/".length()) +
-                    "/scopes/storage/" + userId + "/" + packageName, storage);
-            add(rules, "/data/data/" + virtualRoot.substring("/data/user/".length()) +
-                    "/data/user/" + userId + "/" + packageName,
-                    "/data/user/" + hostUserId + "/" + packageName);
-            add(rules, "/data/data/" + virtualRoot.substring("/data/user/".length()) +
-                    "/data/user_de/" + userId + "/" + packageName,
-                    "/data/user_de/" + hostUserId + "/" + packageName);
-            add(rules, "/data/data/" + virtualRoot.substring("/data/user/".length()) +
-                    "/data/app/" + packageName, "/data/app/" + packageName);
-            add(rules, "/data/data/" + virtualRoot.substring("/data/user/".length()) +
-                    "/storage/emulated/" + userId, storage);
-        } else if (virtualRoot.startsWith("/data/data/")) {
-            add(rules, "/data/user/0/" + virtualRoot.substring("/data/data/".length()) +
-                    "/scopes/storage/" + userId + "/" + packageName, storage);
-            add(rules, "/data/user/0/" + virtualRoot.substring("/data/data/".length()) +
-                    "/data/user/" + userId + "/" + packageName,
-                    "/data/user/" + hostUserId + "/" + packageName);
-            add(rules, "/data/user/0/" + virtualRoot.substring("/data/data/".length()) +
-                    "/data/user_de/" + userId + "/" + packageName,
-                    "/data/user_de/" + hostUserId + "/" + packageName);
-            add(rules, "/data/user/0/" + virtualRoot.substring("/data/data/".length()) +
-                    "/data/app/" + packageName, "/data/app/" + packageName);
-            add(rules, "/data/user/0/" + virtualRoot.substring("/data/data/".length()) +
-                    "/storage/emulated/" + userId, storage);
+        addRootRules(rules, virtualRoot, packageName, userId, hostUserId, storage);
+        String alternate = alternateRoot(virtualRoot, hostUserId);
+        if (alternate != null && !alternate.equals(virtualRoot)) {
+            addRootRules(rules, alternate, packageName, userId, hostUserId, storage);
         }
+    }
+
+    private static void addRootRules(List<Rule> rules, String root, String packageName,
+                                     int userId, int hostUserId, String storage) {
+        // Storage scope: the virtual /sdcard is this per-app directory.
+        add(rules, root + "/scopes/storage/" + userId + "/" + packageName, storage);
+        // App data / DE data / installed code.
+        add(rules, root + "/data/user/" + userId + "/" + packageName,
+                "/data/user/" + hostUserId + "/" + packageName);
+        add(rules, root + "/data/user_de/" + userId + "/" + packageName,
+                "/data/user_de/" + hostUserId + "/" + packageName);
+        add(rules, root + "/data/app/" + packageName, "/data/app/" + packageName);
+        add(rules, root + "/storage/emulated/" + userId, storage);
+    }
+
+    /** /data/user/0/... and /data/data/... are the same directory on Android 10+. */
+    private static String alternateRoot(String virtualRoot, int hostUserId) {
+        String userPrefix = "/data/user/" + hostUserId + "/";
+        if (virtualRoot.startsWith(userPrefix)) {
+            return "/data/data/" + virtualRoot.substring(userPrefix.length());
+        }
+        if (virtualRoot.startsWith("/data/data/")) {
+            return "/data/user/" + hostUserId + "/"
+                    + virtualRoot.substring("/data/data/".length());
+        }
+        return null;
     }
 
     private static void add(List<Rule> rules, String oldPrefix, String newPrefix) {
