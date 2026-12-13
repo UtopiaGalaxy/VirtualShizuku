@@ -3,7 +3,6 @@ package top.niunaijun.blackboxa.virtualshizuku;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.util.Log;
 
 import dev.injectadb.api.Capability;
@@ -30,27 +29,24 @@ import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback;
  */
 public final class VirtualShizukuManager {
     private static final String TAG = "VirtualShizuku";
-    private static final String PREFS = "virtual_shizuku_permissions";
 
     private static volatile VirtualShizukuManager instance;
 
     private final Context appContext;
     private final VirtualShizukuService service;
-    private final SharedPreferences prefs;
 
     private VirtualShizukuManager(Context context) {
         // During Application.attachBaseContext in virtual processes,
         // getApplicationContext() is still null; the base context works.
         Context app = context.getApplicationContext();
         this.appContext = app != null ? app : context;
-        this.prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
         VirtualShizukuService.PermissionStore store = new VirtualShizukuService.PermissionStore() {
             @Override public boolean isGranted(String packageName) {
-                return prefs.getBoolean(packageName, false);
+                return VirtualShizukuManager.this.isGranted(packageName);
             }
             @Override public void setGranted(String packageName, boolean granted) {
-                prefs.edit().putBoolean(packageName, granted).apply();
+                VirtualShizukuManager.this.setGranted(packageName, granted);
             }
         };
 
@@ -100,19 +96,61 @@ public final class VirtualShizukuManager {
 
     // ---- Shizuku-manager functionality (grant management UI) ----
 
-    public boolean isGranted(String packageName) {
-        return prefs.getBoolean(packageName, false);
+    // Grants live in a file under the virtual system dir, not
+    // SharedPreferences: in a virtual app process the host data dir is
+    // redirected, so prefs written by the manager UI (host process) are
+    // invisible to the service running in the app process. The file is
+    // re-read on every check so grant/revoke applies cross-process.
+    private static java.io.File grantsFile() {
+        return new java.io.File(
+                top.niunaijun.blackbox.core.env.BEnvironment.getSystemDir(),
+                "virtual_shizuku_permissions.properties");
     }
 
-    public void setGranted(String packageName, boolean granted) {
-        prefs.edit().putBoolean(packageName, granted).apply();
-        Log.i("VirtualShizukuAudit", packageName + " grant set to " + granted + " via manager UI");
+    private static synchronized java.util.Properties loadGrants() {
+        java.util.Properties props = new java.util.Properties();
+        java.io.File file = grantsFile();
+        if (file.isFile()) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+                props.load(in);
+            } catch (Throwable t) {
+                Log.w(TAG, "load grants failed: " + t.getMessage());
+            }
+        }
+        return props;
+    }
+
+    public boolean isGranted(String packageName) {
+        return "true".equals(loadGrants().getProperty(packageName));
+    }
+
+    public synchronized void setGranted(String packageName, boolean granted) {
+        java.util.Properties props = loadGrants();
+        props.setProperty(packageName, Boolean.toString(granted));
+        java.io.File file = grantsFile();
+        try {
+            java.io.File parent = file.getParentFile();
+            if (parent != null) parent.mkdirs();
+            java.io.File tmp = new java.io.File(parent, file.getName() + ".tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                props.store(out, "VirtualShizuku grants");
+            }
+            if (!tmp.renameTo(file)) {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                    props.store(out, "VirtualShizuku grants");
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "save grants failed: " + t.getMessage());
+        }
+        Log.i("VirtualShizukuAudit", packageName + " grant set to " + granted);
     }
 
     public java.util.Set<String> grantedPackages() {
         java.util.Set<String> out = new java.util.HashSet<>();
-        for (java.util.Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
-            if (Boolean.TRUE.equals(e.getValue())) out.add(e.getKey());
+        java.util.Properties props = loadGrants();
+        for (String name : props.stringPropertyNames()) {
+            if ("true".equals(props.getProperty(name))) out.add(name);
         }
         return out;
     }

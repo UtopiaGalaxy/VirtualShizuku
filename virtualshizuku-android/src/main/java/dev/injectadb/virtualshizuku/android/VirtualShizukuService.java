@@ -258,6 +258,9 @@ public final class VirtualShizukuService extends Binder {
                 if (pkg == null) pkg = "unknown";
                 if (client != null) clients.put(pkg, client);
                 pidToPackage.put(Binder.getCallingPid(), pkg);
+                android.util.Log.i("VirtualShizuku", "attachApplication " + pkg
+                        + " pid=" + Binder.getCallingPid()
+                        + " granted=" + permissions.isGranted(pkg));
                 reply.writeNoException();
                 if (client != null) sendBindApplication(client, pkg);
                 return true;
