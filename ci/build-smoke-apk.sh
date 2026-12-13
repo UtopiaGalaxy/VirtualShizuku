@@ -16,7 +16,7 @@ javac -cp "$ANDROID_JAR" -d "$OUT/classes" \
   $(find injectadb-api/src/main/java virtualshizuku/src/main/java \
          virtualshizuku-android/src/main/java smoke/src/main/java -name '*.java')
 
-"$BT/d8" --lib "$ANDROID_JAR" --min-api 29 --output "$OUT/dex" \
+"$BT/d8" --lib "$ANDROID_JAR" --min-api 23 --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class')
 
 "$BT/aapt2" link -I "$ANDROID_JAR" \

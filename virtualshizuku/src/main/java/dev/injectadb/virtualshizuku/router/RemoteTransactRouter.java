@@ -45,7 +45,7 @@ public final class RemoteTransactRouter {
 
     public Outcome route(String requestingPackage, String descriptor, int code,
                          Object data, Object reply, int flags) {
-        Capability cap = capabilities.getOrDefault(descriptor, Capability.SHELL_COMMANDS);
+        Capability cap = dev.injectadb.api.Compat.getOrDefault(capabilities, descriptor, Capability.SHELL_COMMANDS);
         PolicyEngine.Decision decision = policy.check(requestingPackage, cap,
                 "transactRemote " + descriptor + " code=" + code);
         policy.audit(requestingPackage, cap, "transactRemote " + descriptor + " code=" + code, decision);

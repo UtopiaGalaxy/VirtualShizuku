@@ -66,7 +66,7 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
     @Override
     public ShellCommandHandler.ShellResult input(String[] args) {
         if (args.length == 0) return ShellCommandHandler.ShellResult.error("input: no subcommand\n");
-        if (!allowed(Capability.INPUT_INJECTION, "input " + String.join(" ", args))) {
+        if (!allowed(Capability.INPUT_INJECTION, "input " + dev.injectadb.api.Compat.join(" ", args))) {
             return ShellCommandHandler.ShellResult.error("Permission denied: input\n");
         }
         try {
@@ -89,7 +89,7 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
                     return bridge.injectKey(code) ? ok() : err("keyevent failed");
                 }
                 case "text": {
-                    String text = String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length))
+                    String text = dev.injectadb.api.Compat.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length))
                             .replace("%s", " ");
                     return bridge.injectText(text) ? ok() : err("text failed");
                 }

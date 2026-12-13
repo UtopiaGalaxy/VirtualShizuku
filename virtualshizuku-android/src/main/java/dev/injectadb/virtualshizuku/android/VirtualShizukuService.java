@@ -163,7 +163,7 @@ public final class VirtualShizukuService extends Binder {
                 String[] cmd = data.createStringArray();
                 data.createStringArray(); // env, accepted and ignored for now
                 data.readString();        // dir
-                String commandLine = cmd != null ? String.join(" ", cmd) : "";
+                String commandLine = cmd != null ? dev.injectadb.api.Compat.join(" ", cmd) : "";
                 // Strip a leading shell invocation: sh -c '...'
                 if (cmd != null && cmd.length >= 3 && (cmd[0].endsWith("sh")) && cmd[1].equals("-c")) {
                     commandLine = cmd[2];
@@ -183,7 +183,7 @@ public final class VirtualShizukuService extends Binder {
                 String name = data.readString();
                 String def = data.readString();
                 reply.writeNoException();
-                reply.writeString(properties.getOrDefault(name, def != null ? def : ""));
+                reply.writeString(dev.injectadb.api.Compat.getOrDefault(properties, name, def != null ? def : ""));
                 return true;
             }
             case ShizukuProtocol.TX_SET_SYSTEM_PROPERTY: {

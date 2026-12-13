@@ -72,7 +72,7 @@ public final class VirtualShell {
         }
 
         switch (cmd) {
-            case "echo": return ok(String.join(" ", args) + "\n");
+            case "echo": return ok(dev.injectadb.api.Compat.join(" ", args) + "\n");
             case "whoami": return ok("shell\n");
             case "id": return ok("uid=" + VIRTUAL_SHELL_UID + "(shell) gid=" + VIRTUAL_SHELL_UID
                     + "(shell) groups=" + VIRTUAL_SHELL_UID + "(shell)\n");
@@ -80,7 +80,7 @@ public final class VirtualShell {
             case "am": return am(pkg, args);
             case "cmd": return cmd(pkg, args);
             case "settings": return settings(args);
-            case "getprop": return ok(properties.getOrDefault(args.length > 0 ? args[0] : "", "") + "\n");
+            case "getprop": return ok(dev.injectadb.api.Compat.getOrDefault(properties, args.length > 0 ? args[0] : "", "") + "\n");
             case "setprop":
                 if (args.length >= 2) properties.put(args[0], args[1]);
                 return ok("");
@@ -91,7 +91,7 @@ public final class VirtualShell {
             case "appops": return appops(pkg, args);
             case "wm": return ok(args.length > 0 && args[0].equals("size")
                     ? "Physical size: 1080x2400\n" : "");
-            case "svc": return unsupported("svc " + String.join(" ", args));
+            case "svc": return unsupported("svc " + dev.injectadb.api.Compat.join(" ", args));
             case "service":
                 return ok(args.length > 0 && args[0].equals("list")
                         ? "0\tpackage: [android.content.pm.IPackageManager]\n"
@@ -225,7 +225,7 @@ public final class VirtualShell {
                                   : unsupported("cmd input");
         if (args.length >= 1 && args[0].equals("-l"))
             return ok("package\nactivity\nappops\nwindow\nclipboard\ninput\n");
-        return unsupported("cmd " + String.join(" ", args));
+        return unsupported("cmd " + dev.injectadb.api.Compat.join(" ", args));
     }
 
     private ShellCommandHandler.ShellResult appops(String pkg, String[] args) {
@@ -255,15 +255,16 @@ public final class VirtualShell {
         if (args.length >= 1 && args[0].equals("list")) {
             String ns = args.length > 1 ? args[1] : "";
             StringBuilder sb = new StringBuilder();
-            settings.forEach((k, v) -> {
-                if (k.startsWith(ns + "/")) sb.append(k.substring(ns.length() + 1)).append("=").append(v).append("\n");
-            });
+            for (Map.Entry<String, String> e : settings.entrySet()) {
+                String k = e.getKey();
+                if (k.startsWith(ns + "/")) sb.append(k.substring(ns.length() + 1)).append("=").append(e.getValue()).append("\n");
+            }
             return ok(sb.toString());
         }
         if (args.length < 3) return error("settings: usage get|put|delete <namespace> <key> [value]\n");
         String key = args[1] + "/" + args[2];
         switch (args[0]) {
-            case "get": return ok(settings.getOrDefault(key, "null") + "\n");
+            case "get": return ok(dev.injectadb.api.Compat.getOrDefault(settings, key, "null") + "\n");
             case "put":
                 if (args.length < 4) return error("settings put: missing value\n");
                 settings.put(key, args[3]);
@@ -283,7 +284,7 @@ public final class VirtualShell {
             String top = container.topPackage();
             return ok("topResumedActivity=" + (top == null ? "null" : top) + "\n");
         }
-        return unsupported("dumpsys " + String.join(" ", args));
+        return unsupported("dumpsys " + dev.injectadb.api.Compat.join(" ", args));
     }
 
     private static String lastArg(String[] args) { return args.length == 0 ? "" : args[args.length - 1]; }

@@ -70,8 +70,8 @@ public final class VirtualShizukuManager {
     }
 
     public static VirtualShizukuManager init(Context context) {
-        if (android.os.Build.VERSION.SDK_INT < 29) {
-            Log.i(TAG, "VirtualShizuku requires API 29+, skipping on "
+        if (android.os.Build.VERSION.SDK_INT < 23) {
+            Log.i(TAG, "VirtualShizuku requires API 23+ (Android 6), skipping on "
                     + android.os.Build.VERSION.SDK_INT);
             return null;
         }
