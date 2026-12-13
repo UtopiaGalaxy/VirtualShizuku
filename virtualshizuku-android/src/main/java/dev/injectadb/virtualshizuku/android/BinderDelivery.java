@@ -28,6 +28,10 @@ public final class BinderDelivery {
             android.util.Log.d("VirtualShizuku", "delivered direct to " + virtualPackage);
             return true;
         }
+        if (deliverViaDexScan(context, virtualPackage, serviceBinder)) {
+            android.util.Log.d("VirtualShizuku", "delivered via dex scan to " + virtualPackage);
+            return true;
+        }
         if (deliverViaProviderInstance(context, virtualPackage, serviceBinder)) {
             android.util.Log.d("VirtualShizuku", "delivered via provider instance to " + virtualPackage);
             return true;
@@ -97,5 +101,47 @@ public final class BinderDelivery {
                     + virtualPackage + ": " + cause);
             return false;
         }
+    }
+
+    /**
+     * Last resort for R8-obfuscated clients: scan the app dex for the
+     * class declaring static onBinderReceived(IBinder, String) — the
+     * Shizuku client entry point — whatever it was renamed to.
+     */
+    public static boolean deliverViaDexScan(Context context, String virtualPackage,
+                                            IBinder serviceBinder) {
+        try {
+            String sourceDir = context.getApplicationInfo().sourceDir;
+            dalvik.system.DexFile dex = new dalvik.system.DexFile(sourceDir);
+            java.util.Enumeration<String> entries = dex.entries();
+            int scanned = 0;
+            while (entries.hasMoreElements() && scanned < 30000) {
+                String name = entries.nextElement();
+                scanned++;
+                if (name.startsWith("android.") || name.startsWith("java.")
+                        || name.startsWith("kotlin.") || name.startsWith("androidx.")) continue;
+                Class<?> clazz;
+                try {
+                    clazz = Class.forName(name, false, context.getClassLoader());
+                } catch (Throwable t) {
+                    continue;
+                }
+                try {
+                    java.lang.reflect.Method m = clazz.getDeclaredMethod(
+                            "onBinderReceived", IBinder.class, String.class);
+                    if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+                    m.setAccessible(true);
+                    m.invoke(null, serviceBinder, virtualPackage);
+                    android.util.Log.d("VirtualShizuku", "dex scan found client class "
+                            + name + " for " + virtualPackage);
+                    return true;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            dex.close();
+        } catch (Throwable t) {
+            android.util.Log.d("VirtualShizuku", "dex scan failed for " + virtualPackage + ": " + t);
+        }
+        return false;
     }
 }
