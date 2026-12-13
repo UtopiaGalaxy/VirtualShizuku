@@ -35,7 +35,7 @@
         <activity
             android:name=".virtualshizuku.VirtualShizukuManagerActivity"
             android:exported="false"
-            android:label="VirtualShizuku 管理" />
+            android:label="@string/virtual_shizuku_manager" />
         <activity
             android:name=".virtualshizuku.VirtualShizukuPermissionActivity"
             android:exported="false"

@@ -59,6 +59,8 @@ public final class BinderDelivery {
                     .invoke(null, serviceBinder, virtualPackage);
             return Boolean.TRUE.equals(ping.invoke(null));
         } catch (Throwable t) {
+            android.util.Log.d("VirtualShizuku", "direct delivery failed for "
+                    + virtualPackage + ": " + t);
             return false;
         }
     }

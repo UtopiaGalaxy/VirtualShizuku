@@ -13,8 +13,8 @@
 
         <Preference
                 android:key="virtual_shizuku"
-                android:title="VirtualShizuku 管理"
-                android:summary="管理哪些应用可使用 Shizuku 权限" />
+                android:title="@string/virtual_shizuku_manager"
+                android:summary="@string/virtual_shizuku_manager_summary" />
 
         <Preference
                 android:key="privacy_sandbox"

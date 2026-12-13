@@ -155,6 +155,7 @@ public class VirtualShizukuProcessService extends Service {
         String pkg = args.getString("package");
         String className = args.getString("class");
         try {
+            try { android.system.Os.setenv("VSHIZUKU_PACKAGE", pkg, true); } catch (Throwable ignored) {}
             Object existing = running.get(key(args));
             if (existing instanceof IBinder) return (IBinder) existing;
 

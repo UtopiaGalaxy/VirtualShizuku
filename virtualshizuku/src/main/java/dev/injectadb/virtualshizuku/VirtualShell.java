@@ -275,6 +275,14 @@ public final class VirtualShell {
     }
 
     private ShellCommandHandler.ShellResult dumpsys(String pkg, String[] args) {
+        // Strip dumpsys global flags: -t <seconds>, --proto, etc.
+        java.util.List<String> filtered = new java.util.ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].equals("-t") && i + 1 < args.length) { i++; continue; }
+            if (args[i].startsWith("-")) continue;
+            filtered.add(args[i]);
+        }
+        args = filtered.toArray(new String[0]);
         if (args.length > 0 && args[0].equals("package")) {
             StringBuilder sb = new StringBuilder();
             for (String p : container.listVirtualPackages(pkg)) sb.append("Package [").append(p).append("]\n");
