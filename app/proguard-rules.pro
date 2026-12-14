@@ -42,3 +42,5 @@
     @top.niunaijun.blackreflection.annotation.BConstructor.* <methods>;
     @top.niunaijun.blackreflection.annotation.BConstructorNotProcess.* <methods>;
 }
+-keep class moe.shizuku.api.BinderContainer { *; }
+-keep class dev.injectadb.** { *; }
