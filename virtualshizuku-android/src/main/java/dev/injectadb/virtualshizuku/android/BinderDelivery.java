@@ -90,7 +90,9 @@ public final class BinderDelivery {
             clazz.getMethod("attachInfo", Context.class, android.content.pm.ProviderInfo.class)
                     .invoke(provider, context, info);
             Bundle extras = new Bundle();
-            extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, new BinderContainer(serviceBinder));
+            android.os.Parcelable container = makeAppBinderContainer(context, serviceBinder);
+            extras.putParcelable(ShizukuProtocol.EXTRA_BINDER,
+                    container != null ? container : new BinderContainer(serviceBinder));
             Object reply = clazz.getMethod("call", String.class, String.class, Bundle.class)
                     .invoke(provider, ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
             return reply != null;
@@ -143,5 +145,55 @@ public final class BinderDelivery {
             android.util.Log.d("VirtualShizuku", "dex scan failed for " + virtualPackage + ": " + t);
         }
         return false;
+    }
+
+    /**
+     * R8 renames BinderContainer too (e.g. p5.a), so handing the provider
+     * our own BinderContainer class fails its cast. Find the app's own
+     * container class in its dex — a Parcelable with a single IBinder
+     * field — instantiate it and set the binder.
+     */
+    private static android.os.Parcelable makeAppBinderContainer(Context context,
+                                                                IBinder serviceBinder) {
+        try {
+            dalvik.system.DexFile dex = new dalvik.system.DexFile(
+                    context.getApplicationInfo().sourceDir);
+            java.util.Enumeration<String> entries = dex.entries();
+            int scanned = 0;
+            while (entries.hasMoreElements() && scanned < 30000) {
+                String name = entries.nextElement();
+                scanned++;
+                if (name.startsWith("android.") || name.startsWith("java.")
+                        || name.startsWith("kotlin.") || name.startsWith("androidx.")) continue;
+                Class<?> clazz;
+                try {
+                    clazz = Class.forName(name, false, context.getClassLoader());
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (!android.os.Parcelable.class.isAssignableFrom(clazz)) continue;
+                java.lang.reflect.Field binderField = null;
+                int fieldCount = 0;
+                for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    fieldCount++;
+                    if (f.getType() == IBinder.class) binderField = f;
+                }
+                if (binderField == null || fieldCount != 1) continue;
+                try {
+                    Object instance = clazz.getDeclaredConstructor().newInstance();
+                    binderField.setAccessible(true);
+                    binderField.set(instance, serviceBinder);
+                    android.util.Log.d("VirtualShizuku", "app BinderContainer class: " + name);
+                    dex.close();
+                    return (android.os.Parcelable) instance;
+                } catch (Throwable ignored) {
+                }
+            }
+            dex.close();
+        } catch (Throwable t) {
+            android.util.Log.d("VirtualShizuku", "BinderContainer scan failed: " + t);
+        }
+        return null;
     }
 }
