@@ -196,11 +196,17 @@ public final class BinderDelivery {
                 for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
                     if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
                     fieldCount++;
-                    if (f.getType() == IBinder.class) binderField = f;
+                    if (IBinder.class.isAssignableFrom(f.getType())) binderField = f;
                 }
                 if (binderField == null || fieldCount > 2) continue;
                 try {
-                    Object instance = clazz.getDeclaredConstructor().newInstance();
+                    Object instance;
+                    try {
+                        instance = clazz.getDeclaredConstructor().newInstance();
+                    } catch (NoSuchMethodException e) {
+                        instance = clazz.getDeclaredConstructor(IBinder.class)
+                                .newInstance(serviceBinder);
+                    }
                     binderField.setAccessible(true);
                     binderField.set(instance, serviceBinder);
                     android.util.Log.d("VirtualShizuku", "app BinderContainer class: " + name);
@@ -210,6 +216,19 @@ public final class BinderDelivery {
             }
             android.util.Log.d("VirtualShizuku", "BinderContainer scan found none, scanned="
                     + scanned);
+            // Diagnostic: inspect the class named in the cast error.
+            try {
+                Class<?> c = Class.forName("p5.a", false, context.getClassLoader());
+                StringBuilder sb = new StringBuilder("p5.a fields:");
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    sb.append(' ').append(f.getType().getName()).append(' ').append(f.getName());
+                }
+                sb.append(" parcelable=").append(
+                        android.os.Parcelable.class.isAssignableFrom(c));
+                android.util.Log.d("VirtualShizuku", sb.toString());
+            } catch (Throwable t) {
+                android.util.Log.d("VirtualShizuku", "p5.a lookup: " + t);
+            }
         } catch (Throwable t) {
             android.util.Log.d("VirtualShizuku", "BinderContainer scan failed: " + t);
         }
