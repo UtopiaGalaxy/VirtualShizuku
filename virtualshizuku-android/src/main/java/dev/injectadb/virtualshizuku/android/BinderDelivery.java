@@ -156,12 +156,31 @@ public final class BinderDelivery {
     private static android.os.Parcelable makeAppBinderContainer(Context context,
                                                                 IBinder serviceBinder) {
         try {
-            dalvik.system.DexFile dex = new dalvik.system.DexFile(
-                    context.getApplicationInfo().sourceDir);
-            java.util.Enumeration<String> entries = dex.entries();
+            java.util.List<String> classNames = new java.util.ArrayList<>();
+            // DexFile.entries() only sees the first dex; walk the class
+            // loader's dex elements to cover multidex apps.
+            try {
+                Object pathList = getField(context.getClassLoader(), "pathList");
+                Object[] elements = (Object[]) getField(pathList, "dexElements");
+                for (Object element : elements) {
+                    Object dexFile = getField(element, "dexFile");
+                    if (dexFile == null) continue;
+                    java.util.Enumeration<String> entries =
+                            ((dalvik.system.DexFile) dexFile).entries();
+                    while (entries.hasMoreElements()) classNames.add(entries.nextElement());
+                }
+            } catch (Throwable t) {
+                android.util.Log.d("VirtualShizuku", "dexElements walk failed: " + t);
+            }
+            if (classNames.isEmpty()) {
+                dalvik.system.DexFile dex = new dalvik.system.DexFile(
+                        context.getApplicationInfo().sourceDir);
+                java.util.Enumeration<String> entries = dex.entries();
+                while (entries.hasMoreElements()) classNames.add(entries.nextElement());
+                dex.close();
+            }
             int scanned = 0;
-            while (entries.hasMoreElements() && scanned < 30000) {
-                String name = entries.nextElement();
+            for (String name : classNames) {
                 scanned++;
                 if (name.startsWith("android.") || name.startsWith("java.")
                         || name.startsWith("kotlin.") || name.startsWith("androidx.")) continue;
@@ -185,19 +204,29 @@ public final class BinderDelivery {
                     binderField.setAccessible(true);
                     binderField.set(instance, serviceBinder);
                     android.util.Log.d("VirtualShizuku", "app BinderContainer class: " + name);
-                    dex.close();
                     return (android.os.Parcelable) instance;
                 } catch (Throwable ignored) {
                 }
             }
-            dex.close();
             android.util.Log.d("VirtualShizuku", "BinderContainer scan found none, scanned="
-                    + scanned + " sourceDir=" + context.getApplicationInfo().sourceDir
-                    + " splits=" + java.util.Arrays.toString(
-                            context.getApplicationInfo().splitSourceDirs));
+                    + scanned);
         } catch (Throwable t) {
             android.util.Log.d("VirtualShizuku", "BinderContainer scan failed: " + t);
         }
         return null;
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        Class<?> clazz = target.getClass();
+        while (clazz != null) {
+            try {
+                java.lang.reflect.Field f = clazz.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException e) {
+                clazz = clazz.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
     }
 }
