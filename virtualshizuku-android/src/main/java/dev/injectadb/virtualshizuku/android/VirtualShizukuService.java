@@ -237,6 +237,8 @@ public final class VirtualShizukuService extends Binder {
             case ShizukuProtocol.TX_CHECK_SELF_PERMISSION:
                 data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
                 reply.writeNoException();
+                android.util.Log.d("VirtualShizuku", "checkSelfPermission "
+                        + callingPackage() + " -> " + permissions.isGranted(callingPackage()));
                 reply.writeInt(permissions.isGranted(callingPackage()) ? 1 : 0);
                 return true;
             case ShizukuProtocol.TX_SHOULD_SHOW_RATIONALE:
