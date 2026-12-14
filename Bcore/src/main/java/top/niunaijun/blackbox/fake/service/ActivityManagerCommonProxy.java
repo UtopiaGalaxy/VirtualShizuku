@@ -41,6 +41,19 @@ public class ActivityManagerCommonProxy {
             if (intent.getParcelableExtra("_B_|_target_") != null) {
                 return method.invoke(who, args);
             }
+            if (isShizukuManagerLaunch(intent)) {
+                // VirtualShizuku replaces the Shizuku manager app: an app
+                // trying to open Shizuku (to request authorization) lands
+                // on our manager page instead of the real manager, even if
+                // the real one is installed in the container. The manager
+                // activity is in the host package and this process runs as
+                // the host uid, so the real AMS accepts the launch.
+                intent.setComponent(new ComponentName(BlackBoxCore.getHostPkg(),
+                        "top.niunaijun.blackboxa.virtualshizuku.VirtualShizukuManagerActivity"));
+                intent.setPackage(BlackBoxCore.getHostPkg());
+                Slog.d(TAG, "Redirected Shizuku manager launch to VirtualShizuku manager");
+                return method.invoke(who, args);
+            }
             if (ComponentUtils.isRequestInstall(intent)) {
                 File file = FileProviderHandler.convertFile(BActivityThread.getApplication(), intent.getData());
                 
@@ -108,6 +121,18 @@ public class ActivityManagerCommonProxy {
                     StartActivityCompat.getFlags(args),
                     StartActivityCompat.getOptions(args));
             return 0;
+        }
+
+        private boolean isShizukuManagerLaunch(Intent intent) {
+            // The real manager launching its own activities stays untouched.
+            if ("moe.shizuku.privileged.api".equals(BActivityThread.getAppPackageName())) {
+                return false;
+            }
+            if (intent.getComponent() != null) {
+                return "moe.shizuku.privileged.api".equals(
+                        intent.getComponent().getPackageName());
+            }
+            return "moe.shizuku.privileged.api".equals(intent.getPackage());
         }
 
         private Intent getIntent(Object[] args) {

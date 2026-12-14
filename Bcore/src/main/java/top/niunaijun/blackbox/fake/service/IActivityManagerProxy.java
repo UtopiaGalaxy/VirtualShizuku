@@ -307,6 +307,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 return false;
             }
             // System UI, settings, permission controllers and the engine host stay reachable.
+            // The Shizuku manager target is exempt too: VirtualShizuku
+            // redirects it to our own manager page in the startActivity hook.
+            if (target.equals("moe.shizuku.privileged.api")) {
+                return false;
+            }
             if (target.startsWith("com.android.") || target.startsWith("android")
                     || target.startsWith("com.google.android.webview")
                     || target.equals(top.niunaijun.blackbox.BlackBoxCore.getHostPkg())) {
