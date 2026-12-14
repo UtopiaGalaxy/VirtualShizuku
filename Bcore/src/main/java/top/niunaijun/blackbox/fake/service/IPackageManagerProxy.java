@@ -410,6 +410,37 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("checkPermission")
+    public static class CheckPermission extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // Legacy Shizuku clients check authorization via the Android
+            // permission moe.shizuku.manager.permission.API_V23 instead of
+            // Shizuku.checkSelfPermission(). Answer from the VirtualShizuku
+            // grant store so both paths agree.
+            if (args.length >= 2 && args[0] instanceof String
+                    && ((String) args[0]).startsWith("moe.shizuku.manager.permission.")) {
+                String pkg = args[1] instanceof String ? (String) args[1]
+                        : BActivityThread.getAppPackageName();
+                try {
+                    java.io.File f = new java.io.File(
+                            top.niunaijun.blackbox.core.env.BEnvironment.getSystemDir(),
+                            "virtual_shizuku_permissions.properties");
+                    java.util.Properties props = new java.util.Properties();
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                        props.load(in);
+                    }
+                    return Boolean.parseBoolean(props.getProperty(pkg, "false"))
+                            ? android.content.pm.PackageManager.PERMISSION_GRANTED
+                            : android.content.pm.PackageManager.PERMISSION_DENIED;
+                } catch (Throwable ignored) {
+                    return android.content.pm.PackageManager.PERMISSION_DENIED;
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
     @ProxyMethod("canRequestPackageInstalls")
     public static class CanRequestPackageInstalls extends MethodHook {
         @Override
