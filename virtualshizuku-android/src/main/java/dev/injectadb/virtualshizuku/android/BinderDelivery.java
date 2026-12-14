@@ -184,8 +184,20 @@ public final class BinderDelivery {
                 Class<?> exact = Class.forName("moe.shizuku.api.BinderContainer",
                         false, context.getClassLoader());
                 if (exact.getClassLoader() == context.getClassLoader()) {
-                    Object instance = exact.getDeclaredConstructor(IBinder.class)
-                            .newInstance(serviceBinder);
+                    Object instance;
+                    try {
+                        instance = exact.getDeclaredConstructor(IBinder.class)
+                                .newInstance(serviceBinder);
+                    } catch (NoSuchMethodException e) {
+                        instance = exact.getDeclaredConstructor().newInstance();
+                        for (java.lang.reflect.Field f : exact.getDeclaredFields()) {
+                            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                            if (IBinder.class.isAssignableFrom(f.getType())) {
+                                f.setAccessible(true);
+                                f.set(instance, serviceBinder);
+                            }
+                        }
+                    }
                     android.util.Log.d("VirtualShizuku",
                             "app BinderContainer class: moe.shizuku.api.BinderContainer (exact)");
                     return (android.os.Parcelable) instance;
