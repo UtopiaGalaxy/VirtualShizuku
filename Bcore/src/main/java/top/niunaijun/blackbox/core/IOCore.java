@@ -62,6 +62,16 @@ public class IOCore {
         if (TextUtils.isEmpty(path))
             return path;
         if (path.contains("/blackbox/")) {
+            // Repair double-redirected paths: some libraries join an
+            // already-redirected absolute path under cacheDir, producing
+            // .../cache/data/user/0/<host>/blackbox/... — collapse back to
+            // the real redirected location.
+            int idx = path.indexOf("/blackbox/");
+            String prefix = path.substring(0, idx);
+            int hostIdx = prefix.lastIndexOf("/data/user/");
+            if (hostIdx > 0 && prefix.substring(0, hostIdx).contains("/cache")) {
+                return path.substring(hostIdx);
+            }
             return path;
         }
         String search = sBlackTree.search(path);
@@ -131,6 +141,13 @@ public class IOCore {
             rule.put(String.format("/data/misc/profiles/cur/%d/%s", BlackBoxCore.getUserId(), packageName), profilesCurDir.getAbsolutePath());
             rule.put(String.format("/data/misc/profiles/ref/%d/%s", BlackBoxCore.getUserId(), packageName), profilesRefDir.getAbsolutePath());
 
+            // Pre-create standard data subdirs; some apps (DataStore etc.)
+            // fail hard when files/ does not exist yet.
+            for (String sub : new String[]{"files", "cache", "no_backup", "databases",
+                    "shared_prefs", "code_cache"}) {
+                FileUtils.mkdirs(new File(packageInfo.dataDir, sub).getAbsolutePath());
+            }
+
             if (BlackBoxCore.getContext().getExternalCacheDir() != null && context.getExternalCacheDir() != null) {
                 File external = BEnvironment.getExternalUserDir(BlackBoxCore.getUserId());
                 top.niunaijun.blackbox.privacy.PrivacyConfig privacy =
@@ -147,13 +164,28 @@ public class IOCore {
                             "Music", "Documents", "Android/data", "Android/media"}) {
                         FileUtils.mkdirs(new File(scope, dir).getAbsolutePath());
                     }
+                    for (String sub : new String[]{"files", "cache"}) {
+                        FileUtils.mkdirs(new File(scope,
+                                "Android/data/" + packageName + "/" + sub).getAbsolutePath());
+                    }
                     rule.put("/sdcard", scope.getAbsolutePath());
                     rule.put("/mnt/sdcard", scope.getAbsolutePath());
                     rule.put(String.format("/storage/emulated/%d", systemUserId), scope.getAbsolutePath());
                     rule.put("/storage/emulated/0", scope.getAbsolutePath());
                     rule.put("/storage/self/primary", scope.getAbsolutePath());
                 } else {
+                    // Pre-create Android/data/<pkg>/{files,cache}: apps that
+                    // inspect their external data dir crash when it is missing.
+                    for (String sub : new String[]{"files", "cache"}) {
+                        FileUtils.mkdirs(new File(external,
+                                "Android/data/" + packageName + "/" + sub).getAbsolutePath());
+                        FileUtils.mkdirs(new File(external,
+                                "Android/media/" + packageName).getAbsolutePath());
+                    }
                     rule.put("/sdcard", external.getAbsolutePath());
+                    rule.put("/mnt/sdcard", external.getAbsolutePath());
+                    rule.put("/storage/emulated/0", external.getAbsolutePath());
+                    rule.put("/storage/self/primary", external.getAbsolutePath());
                     rule.put(String.format("/storage/emulated/%d", systemUserId), external.getAbsolutePath());
 
                     blackRule.add("/sdcard/Pictures");
