@@ -179,6 +179,20 @@ public final class BinderDelivery {
                 while (entries.hasMoreElements()) classNames.add(entries.nextElement());
                 dex.close();
             }
+            // Exact name via the app's own classloader first.
+            try {
+                Class<?> exact = Class.forName("moe.shizuku.api.BinderContainer",
+                        false, context.getClassLoader());
+                if (exact.getClassLoader() == context.getClassLoader()) {
+                    Object instance = exact.getDeclaredConstructor(IBinder.class)
+                            .newInstance(serviceBinder);
+                    android.util.Log.d("VirtualShizuku",
+                            "app BinderContainer class: moe.shizuku.api.BinderContainer (exact)");
+                    return (android.os.Parcelable) instance;
+                }
+            } catch (Throwable t) {
+                android.util.Log.d("VirtualShizuku", "exact BinderContainer lookup: " + t);
+            }
             int scanned = 0;
             for (String name : classNames) {
                 scanned++;
@@ -198,7 +212,12 @@ public final class BinderDelivery {
                     fieldCount++;
                     if (IBinder.class.isAssignableFrom(f.getType())) binderField = f;
                 }
-                if (binderField == null || fieldCount > 2) continue;
+                if (binderField == null) continue;
+                if (fieldCount > 2) {
+                    android.util.Log.d("VirtualShizuku", "BinderContainer candidate "
+                            + name + " fields=" + fieldCount);
+                    continue;
+                }
                 try {
                     Object instance;
                     try {
