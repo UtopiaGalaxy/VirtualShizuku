@@ -179,7 +179,7 @@ public final class BinderDelivery {
                     fieldCount++;
                     if (f.getType() == IBinder.class) binderField = f;
                 }
-                if (binderField == null || fieldCount != 1) continue;
+                if (binderField == null || fieldCount > 2) continue;
                 try {
                     Object instance = clazz.getDeclaredConstructor().newInstance();
                     binderField.setAccessible(true);
@@ -191,6 +191,10 @@ public final class BinderDelivery {
                 }
             }
             dex.close();
+            android.util.Log.d("VirtualShizuku", "BinderContainer scan found none, scanned="
+                    + scanned + " sourceDir=" + context.getApplicationInfo().sourceDir
+                    + " splits=" + java.util.Arrays.toString(
+                            context.getApplicationInfo().splitSourceDirs));
         } catch (Throwable t) {
             android.util.Log.d("VirtualShizuku", "BinderContainer scan failed: " + t);
         }
