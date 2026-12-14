@@ -163,6 +163,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             if ("com.android.vending".equals(packageName)) {
                 return createFakeGooglePlayServicesPackageInfo();
             }
+            if ("moe.shizuku.privileged.api".equals(packageName)) {
+                // VirtualShizuku replaces the Shizuku manager app: report it
+                // present so clients that probe for it proceed.
+                return createFakeShizukuPackageInfo();
+            }
             
             PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
             if (packageInfo != null) {
@@ -186,6 +191,20 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             return null;
         }
         
+        private PackageInfo createFakeShizukuPackageInfo() {
+            PackageInfo packageInfo = new PackageInfo();
+            packageInfo.packageName = "moe.shizuku.privileged.api";
+            packageInfo.versionName = "13.6.0";
+            packageInfo.versionCode = 1086;
+            ApplicationInfo appInfo = new ApplicationInfo();
+            appInfo.packageName = "moe.shizuku.privileged.api";
+            appInfo.name = "Shizuku";
+            appInfo.flags = ApplicationInfo.FLAG_SYSTEM;
+            appInfo.uid = 2000;
+            packageInfo.applicationInfo = appInfo;
+            return packageInfo;
+        }
+
         private PackageInfo createFakeGooglePlayServicesPackageInfo() {
             PackageInfo packageInfo = new PackageInfo();
             packageInfo.packageName = "com.android.vending";
