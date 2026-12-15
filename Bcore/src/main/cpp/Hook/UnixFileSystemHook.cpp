@@ -66,9 +66,37 @@ HOOK_JNI(jboolean, setReadOnly0, JNIEnv *env, jobject obj, jobject file) {
 }
 
 
-HOOK_JNI(jboolean, getSpace0, JNIEnv *env, jobject obj, jobject file, jint t) {
+HOOK_JNI(jlong, getSpace0, JNIEnv *env, jobject obj, jobject file, jint t) {
     jobject redirect = IO::redirectPath(env, file);
     return orig_getSpace0(env, obj, redirect, t);
+}
+
+
+// File.canRead/canWrite/canExecute go through checkAccess0; without this
+// hook they stat the real (unredirected) path and report false for virtual
+// external-storage dirs that list0/createDirectory0 happily operate on.
+HOOK_JNI(jboolean, checkAccess0, JNIEnv *env, jobject obj, jobject file, jint access) {
+    jobject redirect = IO::redirectPath(env, file);
+    return orig_checkAccess0(env, obj, redirect, access);
+}
+
+
+HOOK_JNI(jlong, getLength0, JNIEnv *env, jobject obj, jobject file) {
+    jobject redirect = IO::redirectPath(env, file);
+    return orig_getLength0(env, obj, redirect);
+}
+
+
+HOOK_JNI(jboolean, delete0, JNIEnv *env, jobject obj, jobject file) {
+    jobject redirect = IO::redirectPath(env, file);
+    return orig_delete0(env, obj, redirect);
+}
+
+
+HOOK_JNI(jboolean, rename0, JNIEnv *env, jobject obj, jobject file1, jobject file2) {
+    jobject redirect1 = IO::redirectPath(env, file1);
+    jobject redirect2 = IO::redirectPath(env, file2);
+    return orig_rename0(env, obj, redirect1, redirect2);
 }
 
 void UnixFileSystemHook::init(JNIEnv *env) {
@@ -144,5 +172,46 @@ void UnixFileSystemHook::init(JNIEnv *env) {
                             (void *) new_getSpace0, (void **) (&orig_getSpace0), false);
     } catch (...) {
         ALOGD("UnixFileSystemHook: Failed to hook getSpace0, continuing without it");
+    }
+
+    // getBooleanAttributes0 backs File.exists/isDirectory/isFile/isHidden.
+    // It was defined above but never registered, so those checks stat'ed the
+    // real path: virtual external dirs (e.g. /storage/emulated/0/Android/
+    // data/<pkg>/files) reported as missing even though writes via the
+    // hooked list0/createDirectory0 landed in the redirected location.
+    try {
+        JniHook::HookJniFun(env, className, "getBooleanAttributes0", "(Ljava/lang/String;)I",
+                            (void *) new_getBooleanAttributes0,
+                            (void **) (&orig_getBooleanAttributes0), false);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook getBooleanAttributes0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, className, "checkAccess0", "(Ljava/io/File;I)Z",
+                            (void *) new_checkAccess0, (void **) (&orig_checkAccess0), false);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook checkAccess0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, className, "getLength0", "(Ljava/io/File;)J",
+                            (void *) new_getLength0, (void **) (&orig_getLength0), false);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook getLength0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, className, "delete0", "(Ljava/io/File;)Z",
+                            (void *) new_delete0, (void **) (&orig_delete0), false);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook delete0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, className, "rename0", "(Ljava/io/File;Ljava/io/File;)Z",
+                            (void *) new_rename0, (void **) (&orig_rename0), false);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook rename0, continuing without it");
     }
 }
