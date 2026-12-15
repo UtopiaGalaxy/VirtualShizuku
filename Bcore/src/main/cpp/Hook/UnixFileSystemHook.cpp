@@ -72,33 +72,6 @@ HOOK_JNI(jlong, getSpace0, JNIEnv *env, jobject obj, jobject file, jint t) {
 }
 
 
-// File.canRead/canWrite/canExecute go through checkAccess0; without this
-// hook they stat the real (unredirected) path and report false for virtual
-// external-storage dirs that list0/createDirectory0 happily operate on.
-HOOK_JNI(jboolean, checkAccess0, JNIEnv *env, jobject obj, jobject file, jint access) {
-    jobject redirect = IO::redirectPath(env, file);
-    return orig_checkAccess0(env, obj, redirect, access);
-}
-
-
-HOOK_JNI(jlong, getLength0, JNIEnv *env, jobject obj, jobject file) {
-    jobject redirect = IO::redirectPath(env, file);
-    return orig_getLength0(env, obj, redirect);
-}
-
-
-HOOK_JNI(jboolean, delete0, JNIEnv *env, jobject obj, jobject file) {
-    jobject redirect = IO::redirectPath(env, file);
-    return orig_delete0(env, obj, redirect);
-}
-
-
-HOOK_JNI(jboolean, rename0, JNIEnv *env, jobject obj, jobject file1, jobject file2) {
-    jobject redirect1 = IO::redirectPath(env, file1);
-    jobject redirect2 = IO::redirectPath(env, file2);
-    return orig_rename0(env, obj, redirect1, redirect2);
-}
-
 void UnixFileSystemHook::init(JNIEnv *env) {
     const char *className = "java/io/UnixFileSystem";
     
@@ -187,31 +160,11 @@ void UnixFileSystemHook::init(JNIEnv *env) {
         ALOGD("UnixFileSystemHook: Failed to hook getBooleanAttributes0, continuing without it");
     }
 
-    try {
-        JniHook::HookJniFun(env, className, "checkAccess0", "(Ljava/io/File;I)Z",
-                            (void *) new_checkAccess0, (void **) (&orig_checkAccess0), false);
-    } catch (...) {
-        ALOGD("UnixFileSystemHook: Failed to hook checkAccess0, continuing without it");
-    }
-
-    try {
-        JniHook::HookJniFun(env, className, "getLength0", "(Ljava/io/File;)J",
-                            (void *) new_getLength0, (void **) (&orig_getLength0), false);
-    } catch (...) {
-        ALOGD("UnixFileSystemHook: Failed to hook getLength0, continuing without it");
-    }
-
-    try {
-        JniHook::HookJniFun(env, className, "delete0", "(Ljava/io/File;)Z",
-                            (void *) new_delete0, (void **) (&orig_delete0), false);
-    } catch (...) {
-        ALOGD("UnixFileSystemHook: Failed to hook delete0, continuing without it");
-    }
-
-    try {
-        JniHook::HookJniFun(env, className, "rename0", "(Ljava/io/File;Ljava/io/File;)Z",
-                            (void *) new_rename0, (void **) (&orig_rename0), false);
-    } catch (...) {
-        ALOGD("UnixFileSystemHook: Failed to hook rename0, continuing without it");
-    }
+    // On Android 6+, File.canRead/canWrite/canExecute, length(), delete() and
+    // renameTo() do NOT call UnixFileSystem native helpers named
+    // checkAccess0/getLength0/delete0/rename0: they go through Libcore.os
+    // (libcore.io.Os). OsStub redirects every String path argument passed to
+    // that proxy, so those operations are covered there. Do not add hooks for
+    // those names: JniHook silently clears the pending exception when the
+    // method does not exist, which only looks like it fixed something.
 }
