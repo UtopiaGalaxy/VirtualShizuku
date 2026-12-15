@@ -40,16 +40,19 @@ public final class VirtualShell {
 
     public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine) {
         StringBuilder stdout = new StringBuilder();
+        StringBuilder stderr = new StringBuilder();
         int exit = 0;
         for (String segment : ShellParser.splitSegments(commandLine)) {
             ShellCommandHandler.ShellResult r = executeSegment(requestingPackage, segment);
             stdout.append(r.stdout);
+            stderr.append(r.stderr);
             if (r.exitCode != 0) {
-                return new ShellCommandHandler.ShellResult(r.exitCode, stdout.toString(), r.stderr);
+                return new ShellCommandHandler.ShellResult(r.exitCode, stdout.toString(),
+                        stderr.toString());
             }
             exit = r.exitCode;
         }
-        return new ShellCommandHandler.ShellResult(exit, stdout.toString(), "");
+        return new ShellCommandHandler.ShellResult(exit, stdout.toString(), stderr.toString());
     }
 
     private ShellCommandHandler.ShellResult executeSegment(String pkg, String segment) {
@@ -106,13 +109,24 @@ public final class VirtualShell {
     private Capability capabilityFor(String cmd, String[] args) {
         switch (cmd) {
             case "pm":
-                if (args.length > 0 && (args[0].equals("install") || args[0].equals("uninstall")))
+                if (args.length > 0 && (args[0].startsWith("install")
+                        || args[0].startsWith("uninstall")))
                     return Capability.PACKAGE_INSTALL;
                 if (args.length > 0 && (args[0].equals("enable") || args[0].equals("disable")
                         || args[0].equals("disable-user") || args[0].equals("suspend")))
                     return Capability.PACKAGE_FREEZE;
                 return Capability.PACKAGE_VISIBILITY;
             case "am": return Capability.APP_SCHEDULING;
+            case "cmd":
+                if (args.length > 0) {
+                    if (args[0].equals("package")) {
+                        return capabilityFor("pm", java.util.Arrays.copyOfRange(args, 1, args.length));
+                    }
+                    if (args[0].equals("appops")) return Capability.APP_OPS_WRITE;
+                    if (args[0].equals("activity")) return Capability.APP_SCHEDULING;
+                    if (args[0].equals("input")) return Capability.INPUT_INJECTION;
+                }
+                return Capability.SHELL_COMMANDS;
             case "input": return Capability.INPUT_INJECTION;
             case "screencap": return Capability.SCREENSHOT;
             case "uiautomator": return Capability.UI_TREE;
@@ -131,8 +145,12 @@ public final class VirtualShell {
             }
             case "path": {
                 if (args.length < 2) return error("pm path: missing package\n");
-                return container.listVirtualPackages(pkg).contains(args[1])
-                        ? ok("package:/data/app/" + args[1] + "/base.apk\n")
+                if (!container.listVirtualPackages(pkg).contains(args[1])) {
+                    return error("Package " + args[1] + " not found\n");
+                }
+                String path = container.getPackageApkPath(pkg, args[1]);
+                return path != null && !path.isEmpty()
+                        ? ok("package:" + path + "\n")
                         : error("Package " + args[1] + " not found\n");
             }
             case "enable": case "disable": case "disable-user": case "suspend": case "unsuspend": {
@@ -144,7 +162,7 @@ public final class VirtualShell {
             }
             case "clear": {
                 String target = lastArg(args);
-                return ok(container.clearPackageData(pkg, target) || container.forceStop(pkg, target) ? "Success\n" : "Failed\n");
+                return container.clearPackageData(pkg, target) ? ok("Success\n") : error("Failed\n");
             }
             case "install": {
                 String apk = lastArg(args);

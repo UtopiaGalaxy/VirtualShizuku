@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import dalvik.system.DexClassLoader;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
+import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
 import top.niunaijun.blackbox.BlackBoxCore;
 
@@ -41,6 +42,8 @@ public class VirtualShizukuProcessService extends Service {
     public static final String SOCKET_NAME = "virtualshizuku-shell";
     public static final int TX_START_USER_SERVICE = 1;
     public static final int TX_DESTROY_USER_SERVICE = 2;
+    /** Reserved Shizuku UserService transaction code (AIDL id 16777114 + 1). */
+    private static final int USER_SERVICE_TRANSACTION_DESTROY = 16777115;
 
     private final Map<String, Object> running = new ConcurrentHashMap<>();
     private VirtualShell shell;
@@ -61,7 +64,10 @@ public class VirtualShizukuProcessService extends Service {
             if (code == TX_DESTROY_USER_SERVICE) {
                 data.enforceInterface("dev.injectadb.VirtualShizukuProcess");
                 Bundle args = data.readInt() != 0 ? Bundle.CREATOR.createFromParcel(data) : null;
-                if (args != null) running.remove(key(args));
+                if (args != null) {
+                    Object existing = running.remove(key(args));
+                    if (existing instanceof IBinder) destroyUserService((IBinder) existing);
+                }
                 reply.writeNoException();
                 return true;
             }
@@ -70,7 +76,9 @@ public class VirtualShizukuProcessService extends Service {
     };
 
     private static String key(Bundle args) {
-        return args.getString("package") + "/" + args.getString("class");
+        String tag = args.getString("tag");
+        return args.getString("package") + "/"
+                + (tag != null ? tag : args.getString("class"));
     }
 
     @Override public IBinder onBind(Intent intent) { return binder; }
@@ -136,6 +144,19 @@ public class VirtualShizukuProcessService extends Service {
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
              OutputStream out = socket.getOutputStream()) {
+            // The abstract socket is reachable from other processes on the
+            // device. Only our own app uid (the UserService shim processes
+            // inherit it) may issue commands.
+            try {
+                android.net.Credentials credentials = socket.getPeerCredentials();
+                if (credentials != null
+                        && credentials.getUid() != android.os.Process.myUid()) {
+                    Log.w(TAG, "rejected shim connection from uid "
+                            + credentials.getUid());
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
             String pkg = reader.readLine();
             String command = reader.readLine();
             dev.injectadb.api.ShellCommandHandler.ShellResult result = shell.execute(
@@ -154,10 +175,18 @@ public class VirtualShizukuProcessService extends Service {
     private IBinder startUserService(Bundle args) {
         String pkg = args.getString("package");
         String className = args.getString("class");
+        if (pkg == null || className == null) {
+            Log.w(TAG, "startUserService missing package/class");
+            return null;
+        }
         try {
             try { android.system.Os.setenv("VSHIZUKU_PACKAGE", pkg, true); } catch (Throwable ignored) {}
             Object existing = running.get(key(args));
-            if (existing instanceof IBinder) return (IBinder) existing;
+            if (existing instanceof IBinder) {
+                IBinder binder = (IBinder) existing;
+                if (binder.pingBinder()) return binder;
+                running.remove(key(args));
+            }
 
             ApplicationInfo info = BlackBoxCore.getBPackageManager()
                     .getApplicationInfo(pkg, 0, 0);
@@ -194,6 +223,20 @@ public class VirtualShizukuProcessService extends Service {
         } catch (Throwable t) {
             Log.w(TAG, "startUserService failed " + pkg + " " + className + ": " + t);
             return null;
+        }
+    }
+
+    private static void destroyUserService(IBinder service) {
+        if (service == null || !service.pingBinder()) return;
+        Parcel data = Parcel.obtain();
+        try {
+            String descriptor = service.getInterfaceDescriptor();
+            if (descriptor != null) data.writeInterfaceToken(descriptor);
+            service.transact(USER_SERVICE_TRANSACTION_DESTROY, data, null, IBinder.FLAG_ONEWAY);
+        } catch (Throwable t) {
+            Log.w(TAG, "destroy user service binder failed: " + t.getMessage());
+        } finally {
+            data.recycle();
         }
     }
 }

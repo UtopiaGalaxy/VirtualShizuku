@@ -35,13 +35,13 @@ VirtualShizuku 是 PixelBox 容器内部的 Shizuku 兼容层：期望 Shizuku�
 * `virtualshizuku`——Virtual Shell（`pm`/`am`/`cmd`/`settings`/`appops`/`dumpsys`/`input` 等命令的解析与路由）、transactRemote 路由器、UserService 注册表、Agent 能力门面（纯 Java，带单元测试）。
 * `virtualshizuku-android`——`IShizukuService` 协议仿冒、向虚拟应用 ShizukuProvider 的 Binder 投递、授权流程、经 Virtual Shell 的 `newProcess`。
 * `integration-pixelblackbox`——BlackBoxCore 到 InjectADB 容器契约的适配器。
-* `smoke` + `ci/`——真机冒烟测试 APK 及其无 Gradle 构建脚本；模拟器 CI 覆盖 API 29/33/34。
+* `smoke` + `ci/`——真机冒烟测试 APK 及其无 Gradle 构建脚本；模拟器 CI 覆盖 API 23/29/33/34。
 
 设计与状态文档在 `docs/injectadb/`。
 
 ### 版本与安全模型
 
-* 版本下限为 **API 29（Android 10）**，以 Android 11+ 语义为设计中心，10 的差异做 fallback；13+ 路径需要模拟器 CI 或第二台设备验证。
+* 版本下限为 **API 23（Android 6）**，以 Android 11+ 语义为设计中心，Android 10 为主测真机，10 的差异做 fallback；13+ 路径需要模拟器 CI 或第二台设备验证。
 * 虚拟 shell 身份在所有接口处保持一致（uid 2000、`u:r:shell:s0`）。
 * 每项特权能力都经过策略检查并记录审计，VirtualShizuku **不能**绕过 PixelBox 的隐私控制（应用列表隐藏、存储作用域、剪贴板隔离、FLAG_SECURE 等）。
 * `transactRemote`（BinderWrapper）按目标服务描述符路由到虚拟服务/策略过滤代理，未知描述符直接拒绝，绝不盲目转发给真实系统服务——那会泄露宿主身份并绕过虚拟化。

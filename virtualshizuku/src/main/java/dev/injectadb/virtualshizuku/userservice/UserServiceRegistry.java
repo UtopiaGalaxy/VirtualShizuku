@@ -77,11 +77,16 @@ public final class UserServiceRegistry {
         return e != null ? e.binder : null;
     }
 
-    /** removeUserService: unbind, and destroy if remove flag / not daemon. */
+    /**
+     * removeUserService: unbind by default; destroy only when the client
+     * explicitly asks to remove. The daemon flag controls what happens when
+     * the last client process dies, not whether an explicit unbind kills
+     * the service, so do not tear down a singleton service on remove=false.
+     */
     public synchronized int remove(Args args) {
         Entry e = entries.get(key(args));
         if (e == null) return -1;
-        if (args.remove || !e.args.daemon) {
+        if (args.remove) {
             entries.remove(key(args));
             host.destroy(e.args, e.binder);
         }

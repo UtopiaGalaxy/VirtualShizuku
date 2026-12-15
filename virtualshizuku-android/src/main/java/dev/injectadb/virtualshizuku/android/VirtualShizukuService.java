@@ -41,6 +41,15 @@ public final class VirtualShizukuService extends Binder {
     }
 
     /**
+     * Resolves the package of the virtual app that owns the current process.
+     * The integration layer supplies this so a caller cannot gain another
+     * app's grant by claiming its package name in attachApplication.
+     */
+    public interface PackageIdentity {
+        String currentPackage();
+    }
+
+    /**
      * Routes transactRemote (BinderWrapper) calls. Implementations must
      * dispatch by target descriptor to virtual services / policy-filtered
      * proxies. Blindly forwarding to the real system service would leak
@@ -62,9 +71,11 @@ public final class VirtualShizukuService extends Binder {
     private final Set<String> rationaleShown = new HashSet<>();
     private volatile RemoteTransactRouter router;
     private volatile UserServiceRegistry userServices;
+    private volatile PackageIdentity packageIdentity;
 
     public void setRouter(RemoteTransactRouter router) { this.router = router; }
     public void setUserServiceRegistry(UserServiceRegistry r) { this.userServices = r; }
+    public void setPackageIdentity(PackageIdentity identity) { this.packageIdentity = identity; }
 
     public VirtualShizukuService(VirtualShell shell, PermissionStore permissions,
                                  PermissionPrompter prompter, RemoteTransactHandler remoteTransact) {
@@ -96,7 +107,21 @@ public final class VirtualShizukuService extends Binder {
         }
     }
 
+    /**
+     * Package of the calling virtual app. The process-local identity is
+     * authoritative when the integration layer provides it; the
+     * attachApplication package is only a fallback for stand-alone tests
+     * and old integrations.
+     */
     private String callingPackage() {
+        PackageIdentity identity = packageIdentity;
+        if (identity != null) {
+            try {
+                String actual = identity.currentPackage();
+                if (actual != null && !actual.isEmpty()) return actual;
+            } catch (Throwable ignored) {
+            }
+        }
         String pkg = pidToPackage.get(Binder.getCallingPid());
         return pkg != null ? pkg : "unknown";
     }
@@ -205,14 +230,16 @@ public final class VirtualShizukuService extends Binder {
                 int result = -1;
                 if (userServices != null && args != null) {
                     UserServiceRegistry.Args ua = parseUserServiceArgs(pkg, args);
-                    if (code == ShizukuProtocol.TX_ADD_USER_SERVICE) {
-                        result = userServices.add(ua);
-                        Object binder = userServices.binderFor(ua);
-                        if (result >= 0 && binder instanceof IBinder && connection != null) {
-                            sendUserServiceConnected(connection, (IBinder) binder);
+                    if (ua != null) {
+                        if (code == ShizukuProtocol.TX_ADD_USER_SERVICE) {
+                            result = userServices.add(ua);
+                            Object binder = userServices.binderFor(ua);
+                            if (result >= 0 && binder instanceof IBinder && connection != null) {
+                                sendUserServiceConnected(connection, (IBinder) binder);
+                            }
+                        } else {
+                            result = userServices.remove(ua);
                         }
-                    } else {
-                        result = userServices.remove(ua);
                     }
                 }
                 reply.writeNoException();
@@ -257,7 +284,26 @@ public final class VirtualShizukuService extends Binder {
                 } else {
                     pkg = data.readString();
                 }
-                if (pkg == null) pkg = "unknown";
+                String claimedPackage = pkg;
+                String actualPackage = null;
+                PackageIdentity identity = packageIdentity;
+                if (identity != null) {
+                    try {
+                        actualPackage = identity.currentPackage();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (actualPackage != null && !actualPackage.isEmpty()) {
+                    if (claimedPackage != null && !claimedPackage.isEmpty()
+                            && !claimedPackage.equals(actualPackage)) {
+                        android.util.Log.w("VirtualShizuku",
+                                "attachApplication package mismatch: claimed="
+                                        + claimedPackage + " actual=" + actualPackage);
+                    }
+                    pkg = actualPackage;
+                } else {
+                    if (pkg == null || pkg.isEmpty()) pkg = "unknown";
+                }
                 if (client != null) clients.put(pkg, client);
                 pidToPackage.put(Binder.getCallingPid(), pkg);
                 android.util.Log.i("VirtualShizuku", "attachApplication " + pkg
@@ -298,7 +344,15 @@ public final class VirtualShizukuService extends Binder {
         ua.packageName = pkg;
         android.content.ComponentName component =
                 args.getParcelable("shizuku:user-service-arg-component");
-        ua.className = component != null ? component.getClassName() : null;
+        if (component == null || component.getClassName() == null) return null;
+        // The service component must belong to the calling virtual app,
+        // matching the real Shizuku server's ownership check.
+        if (component.getPackageName() != null && !component.getPackageName().equals(pkg)) {
+            android.util.Log.w("VirtualShizuku", "UserService component package mismatch: "
+                    + component.getPackageName() + " vs caller " + pkg);
+            return null;
+        }
+        ua.className = component.getClassName();
         ua.tag = args.getString("shizuku:user-service-arg-tag");
         ua.versionCode = args.getInt("shizuku:user-service-arg-version-code", 0);
         ua.daemon = args.getBoolean("shizuku:user-service-arg-daemon", false);

@@ -7,13 +7,19 @@ is the remaining integration work, because that needs the PixelBlackbox
 build environment and a device.
 
 - Step 4 integration: `integration-pixelblackbox/PixelBlackboxContainer`
-  adapts BlackBoxCore (audit-verified method names) to VirtualContainer.
-  Still needed in the PixelBlackbox build: module dependency, lifecycle
-  callback registration, binder delivery timing, permission prompt UI +
-  persistence, foreground-package feed from ActivityStack.
+  is the single adapter source, included by the app build. Lifecycle
+  registration, binder delivery, permission prompt UI and grant
+  persistence are wired. The foreground-package feed from ActivityStack
+  is still missing (`topPackage()` returns null). Persistent freeze/hide
+  have no container API yet and explicitly return failure instead of
+  reporting a false success; `pm install` uses the real File overload and
+  checks `InstallResult.success`, `pm uninstall` checks package state.
 - Step 5 Virtual Shell completion: pm grant/revoke/hide/unhide/dump/
   uninstall, cmd appops/activity/input, appops get/set/reset,
   settings list, am startservice/broadcast, service list, wm size.
+  `pm path` returns the container APK path. Container-side grant/AppOps/
+  hide/start-service/broadcast implementations are still absent, so those
+  commands fail honestly rather than faking success.
 - Step 6 transactRemote routing: `RemoteTransactRouter` dispatches by
   descriptor with policy + audit; unknown descriptors denied, never
   forwarded to real system services. Per-descriptor handlers that marshal
@@ -22,8 +28,12 @@ build environment and a device.
   and validated on device/CI.
 - Step 7 UserService: `UserServiceRegistry` with add/peek/remove/daemon
   semantics; VirtualShizukuService parses UserServiceArgs bundles and
-  delivers the binder via IShizukuServiceConnection.connected. The host
-  that loads the service class in a container process is integration work.
+  delivers the binder via IShizukuServiceConnection.connected. The
+  service class is loaded in the dedicated `:vshizuku` process; destroy
+  is propagated to that process and the cached binder is dropped. The
+  shim package identity is still process-global, so concurrent
+  UserServices of different packages can race; non-daemon services are
+  not yet auto-destroyed when their caller dies.
 - Step 8 Agent: `AgentCapabilities` policy gate in front of an injected
   DeviceBridge (tap/swipe/key/text/screenshot/UI tree with bounds checks
   and redaction hooks), wired as the Virtual Shell device sink.

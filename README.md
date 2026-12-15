@@ -215,10 +215,11 @@ Modules:
 * `integration-pixelblackbox` — adapter from BlackBoxCore to the
   InjectADB container contract.
 * `smoke` + `ci/` — on-device smoke APK and its no-Gradle build script;
-  emulator CI covers API 29/33/34.
+  emulator CI covers API 23/29/33/34.
 
 Design and status docs live in `docs/injectadb/`. Version floor is
-API 29 (Android 10), with 11+ semantics as the design center. Every
+API 23 (Android 6), with 11+ semantics as the design center and Android 10
+as the main test device. Every
 privileged capability is policy-checked and audited, so VirtualShizuku
 cannot bypass PixelBox privacy controls (app-list hiding, storage
 scopes, clipboard isolation, FLAG_SECURE).

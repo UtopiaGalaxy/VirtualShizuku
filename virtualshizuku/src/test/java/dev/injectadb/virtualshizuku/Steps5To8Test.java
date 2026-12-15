@@ -36,6 +36,7 @@ public final class Steps5To8Test {
             }
             public String getAppOps(String p, String t) { return "CAMERA: allow\n"; }
             public boolean uninstallPackage(String p, String t) { log.add("uninstall:" + t); return true; }
+            public boolean clearPackageData(String p, String t) { log.add("clear:" + t); return false; }
         };
         PolicyEngine allowAll = new PolicyEngine() {
             public Decision check(String p, Capability c, String d) { return Decision.ALLOW; }
@@ -62,6 +63,8 @@ public final class Steps5To8Test {
                 && log.contains("appop:com.example.a:CAMERA:ignore"));
         check("appops get", shell.execute("x", "appops get com.example.a").stdout.contains("CAMERA"));
         check("pm uninstall", shell.execute("x", "pm uninstall com.example.a").stdout.contains("Success"));
+        check("pm clear does not fake success via force-stop",
+                shell.execute("x", "pm clear com.example.a").exitCode != 0);
         check("settings list", shell.execute("x", "settings put secure foo bar").exitCode == 0
                 && shell.execute("x", "settings list secure").stdout.contains("foo=bar"));
         check("input tap bounds ok", shell.execute("x", "input tap 10 20").exitCode == 0);
@@ -92,8 +95,19 @@ public final class Steps5To8Test {
         UserServiceRegistry.Args peek = new UserServiceRegistry.Args();
         peek.packageName = "com.example.a"; peek.className = "com.example.a.Other"; peek.noCreate = true;
         check("userservice peek missing", registry.add(peek) == -1);
+        ua.remove = true;
         check("userservice remove destroys", registry.remove(ua) == 3
                 && log.contains("destroy:com.example.a.MyService"));
+        UserServiceRegistry.Args service = new UserServiceRegistry.Args();
+        service.packageName = "com.example.a"; service.className = "com.example.a.MyService";
+        service.versionCode = 3;
+        UserServiceRegistry.Args unbind = new UserServiceRegistry.Args();
+        unbind.packageName = "com.example.a"; unbind.className = "com.example.a.MyService";
+        unbind.remove = false;
+        int logBeforeUnbind = log.size();
+        check("userservice unbind keeps service", registry.add(service) == 3
+                && registry.remove(unbind) == 3
+                && registry.binderFor(service) != null && log.size() == logBeforeUnbind);
 
         System.out.println(failures == 0 ? "ALL PASS" : failures + " FAILURES");
         if (failures > 0) System.exit(1);

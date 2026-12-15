@@ -31,6 +31,14 @@ public interface VirtualContainer {
     /** Map a shell-visible path to the real container-private path. */
     String resolveShellPath(String requestingPackage, String shellPath);
 
+    /**
+     * Real APK path of an installed virtual package, for {@code pm path}.
+     * Return null when unavailable instead of inventing a path.
+     */
+    default String getPackageApkPath(String requestingPackage, String targetPackage) {
+        return null;
+    }
+
     // --- Extended surface (steps 5-9). Default: unsupported. ---
 
     default boolean uninstallPackage(String requestingPackage, String targetPackage) { return false; }

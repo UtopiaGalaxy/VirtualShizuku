@@ -29,6 +29,9 @@ public final class VirtualShellTest {
             public boolean startActivity(String p, String t, String a) { return packages.contains(t); }
             public String topPackage() { return "com.example.a"; }
             public String resolveShellPath(String p, String path) { return "/container" + path; }
+            public String getPackageApkPath(String p, String t) {
+                return packages.contains(t) ? "/container/data/user/0/" + t + "/base.apk" : null;
+            }
         };
         PolicyEngine allowAll = new PolicyEngine() {
             public Decision check(String p, Capability c, String d) { return Decision.ALLOW; }
@@ -51,6 +54,9 @@ public final class VirtualShellTest {
         check("pm list", shell.execute("x", "pm list packages").stdout.contains("package:com.example.a"));
         check("pm disable freezes", shell.execute("x", "pm disable com.example.b").exitCode == 0 && frozen.contains("com.example.b"));
         check("pm path missing", shell.execute("x", "pm path com.nope").exitCode != 0);
+        check("pm path uses container path",
+                shell.execute("x", "pm path com.example.a").stdout
+                        .contains("/container/data/user/0/com.example.a/base.apk"));
         check("am start -n", shell.execute("x", "am start -n com.example.a/.MainActivity").exitCode == 0);
         check("settings roundtrip", shell.execute("x", "settings put global foo bar").exitCode == 0
                 && shell.execute("x", "settings get global foo").stdout.trim().equals("bar"));
@@ -59,6 +65,8 @@ public final class VirtualShellTest {
         check("input routed", shell.execute("x", "input tap 100 200").stdout.contains("input:tap,100,200"));
         check("dumpsys activity top", shell.execute("x", "dumpsys activity").stdout.contains("com.example.a"));
         check("unknown is 127", shell.execute("x", "frobnicate").exitCode == 127);
+        check("failed segment keeps earlier stderr",
+                shell.execute("x", "frobnicate; echo after").stderr.contains("Unsupported"));
 
         VirtualShell guarded = new VirtualShell(container, denyScreenshot, device);
         check("policy denies screenshot", guarded.execute("x", "screencap /sdcard/a.png").exitCode != 0);

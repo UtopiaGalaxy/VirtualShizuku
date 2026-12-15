@@ -8,6 +8,7 @@ import android.util.Log;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
+import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
 import dev.injectadb.virtualshizuku.android.BinderDelivery;
 import dev.injectadb.virtualshizuku.android.VirtualShizukuService;
@@ -22,8 +23,9 @@ import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback;
  *
  * - One VirtualShizukuService binder for the container, delivered to each
  *   virtual app after its Application.onCreate via its ShizukuProvider.
- * - Permission grants persisted in SharedPreferences; ungranted packages
- *   get a host-UI prompt (VirtualShizukuPermissionActivity).
+ * - Permission grants persisted in a cross-process file in the container
+ *   system dir; ungranted packages get a host-UI prompt
+ *   (VirtualShizukuPermissionActivity).
  * - Policy: a package must hold the VirtualShizuku grant for any
  *   privileged capability; every decision is audited to logcat under
  *   tag VirtualShizukuAudit (privacy panel integration point).
@@ -67,6 +69,16 @@ public final class VirtualShizukuManager {
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         this.service.setRouter(new RemoteTransactRouter(policy));
         this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));
+        // The service object lives in each virtual app's own process. Use
+        // the container's real process package instead of the package name
+        // supplied by attachApplication, so an app cannot attach under (and
+        // inherit the grant of) another virtual app.
+        this.service.setPackageIdentity(() -> {
+            String pkg = BlackBoxCore.getAppPackageName();
+            if (pkg == null || pkg.isEmpty()) return null;
+            if (pkg.equals(BlackBoxCore.getHostPkg())) return null;
+            return pkg;
+        });
     }
 
     public static VirtualShizukuManager init(Context context) {
@@ -282,10 +294,7 @@ public final class VirtualShizukuManager {
                 android.os.Parcel reply = android.os.Parcel.obtain();
                 try {
                     data.writeInterfaceToken("dev.injectadb.VirtualShizukuProcess");
-                    Bundle bundle = new Bundle();
-                    bundle.putString("package", args.packageName);
-                    bundle.putString("class", args.className);
-                    bundle.putString("tag", args.tag);
+                    Bundle bundle = userServiceBundle(args);
                     data.writeInt(1);
                     bundle.writeToParcel(data, 0);
                     process.transact(VirtualShizukuProcessService.TX_START_USER_SERVICE,
@@ -301,8 +310,36 @@ public final class VirtualShizukuManager {
 
             @Override public void destroy(UserServiceRegistry.Args args, Object binder) {
                 Log.i(TAG, "removeUserService " + args.packageName + " " + args.className);
+                android.os.IBinder process = bindProcessService();
+                if (process == null) return;
+                android.os.Parcel data = android.os.Parcel.obtain();
+                android.os.Parcel reply = android.os.Parcel.obtain();
+                try {
+                    data.writeInterfaceToken("dev.injectadb.VirtualShizukuProcess");
+                    Bundle bundle = userServiceBundle(args);
+                    data.writeInt(1);
+                    bundle.writeToParcel(data, 0);
+                    process.transact(VirtualShizukuProcessService.TX_DESTROY_USER_SERVICE,
+                            data, reply, 0);
+                    reply.readException();
+                } catch (Throwable t) {
+                    Log.w(TAG, "destroy user service failed: " + t.getMessage());
+                } finally {
+                    data.recycle();
+                    reply.recycle();
+                }
             }
         };
+    }
+
+    private static Bundle userServiceBundle(UserServiceRegistry.Args args) {
+        Bundle bundle = new Bundle();
+        bundle.putString("package", args.packageName);
+        bundle.putString("class", args.className);
+        bundle.putString("tag", args.tag);
+        bundle.putInt("version", args.versionCode);
+        bundle.putBoolean("daemon", args.daemon);
+        return bundle;
     }
 
     private void promptPermission(String packageName, int requestCode) {

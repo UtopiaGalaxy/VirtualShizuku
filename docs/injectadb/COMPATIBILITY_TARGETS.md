@@ -29,8 +29,11 @@ Categories, with the surfaces each one exercises:
 
 ## Version floor decision
 
-Test device is an Honor V10 on Android 10 (API 29), so the floor is
-**API 29**, with 11+ semantics as the design center and 10-specific
-fallbacks where they differ. Note ClaudeWilson-class tools target
-Android 13-17; their newer-API paths cannot be validated on the V10 and
-need a second device or CI emulator for that range.
+The runtime floor is **API 23 (Android 6)**, matching the lowest Android
+version Shizuku-based apps target; the VirtualShizuku module is gated to
+API 23+ at runtime. The primary test device is an Honor V10 on Android 10
+(API 29), with 11+ semantics as the design center and 10-specific
+fallbacks where they differ. Emulator CI covers API 23/29/33/34. Note
+ClaudeWilson-class tools target Android 13-17; their newer-API paths cannot
+be validated on the V10 and need a second device or CI emulator for that
+range.

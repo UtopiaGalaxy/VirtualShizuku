@@ -82,6 +82,7 @@ dependencies {
     implementation fileTree(dir: "libs", include: ["*.jar", "*.aar"])
     implementation project(':Bcore')
     implementation project(':virtualshizuku-android')
+    implementation project(':integration-pixelblackbox')
 
     implementation libs.appcompat
     implementation libs.material

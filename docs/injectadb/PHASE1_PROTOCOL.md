@@ -1,7 +1,7 @@
 # Phase 1: Shizuku protocol impersonation
 
 Implemented in `virtualshizuku-android/`, compiled against android-34
-`android.jar` (API 29 floor is a runtime concern; no post-29 APIs used).
+`android.jar` (API 23 floor is a runtime concern; no post-23 APIs used).
 
 ## How a virtual app gets the binder
 
