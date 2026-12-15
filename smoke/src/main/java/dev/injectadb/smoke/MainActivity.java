@@ -92,7 +92,38 @@ public class MainActivity extends Activity {
                 r2.readException();
                 int exit = r2.readInt();
                 Log.i(TAG, "newProcess exit=" + exit);
-                return exit == 0;
+                if (exit != 0) return false;
+                // getInputStream must return a valid ParcelFileDescriptor in
+                // AIDL writeTypedObject format (presence int + writeToParcel).
+                Parcel d3 = Parcel.obtain();
+                Parcel r3 = Parcel.obtain();
+                try {
+                    d3.writeInterfaceToken("moe.shizuku.server.IRemoteProcess");
+                    process.transact(2, d3, r3, 0);
+                    r3.readException();
+                    android.os.ParcelFileDescriptor pfd = null;
+                    if (r3.readInt() != 0) {
+                        pfd = android.os.ParcelFileDescriptor.CREATOR.createFromParcel(r3);
+                    }
+                    if (pfd == null) {
+                        Log.e(TAG, "newProcess getInputStream returned null PFD");
+                        return false;
+                    }
+                    StringBuilder stdout = new StringBuilder();
+                    try (java.io.InputStream in =
+                                 new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
+                        byte[] buf = new byte[256];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            stdout.append(new String(buf, 0, n, "UTF-8"));
+                        }
+                    }
+                    Log.i(TAG, "newProcess stdout=" + stdout);
+                    return stdout.toString().contains("package:com.example.a");
+                } finally {
+                    d3.recycle();
+                    r3.recycle();
+                }
             } finally {
                 d2.recycle(); r2.recycle();
             }

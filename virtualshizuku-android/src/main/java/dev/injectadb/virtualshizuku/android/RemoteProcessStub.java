@@ -43,6 +43,23 @@ final class RemoteProcessStub extends Binder {
         return pipe[0];
     }
 
+    /**
+     * AIDL return values of type ParcelFileDescriptor use writeTypedObject:
+     * a presence int followed by ParcelFileDescriptor.writeToParcel. Using
+     * Parcel.writeParcelable writes the class name instead, so the client
+     * reads a corrupt ParcelFileDescriptor and fails with
+     * "FileDescriptor must not be null". Do not call the API 29+
+     * writeTypedObject method directly because the runtime floor is API 23.
+     */
+    private static void writeTypedFd(Parcel reply, ParcelFileDescriptor pfd) {
+        if (pfd == null) {
+            reply.writeInt(0);
+        } else {
+            reply.writeInt(1);
+            pfd.writeToParcel(reply, 0);
+        }
+    }
+
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
         try {
@@ -52,17 +69,17 @@ final class RemoteProcessStub extends Binder {
                     ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
                     pipe[0].close();
                     reply.writeNoException();
-                    reply.writeParcelable(pipe[1], 0);
+                    writeTypedFd(reply, pipe[1]);
                     return true;
                 case 2:
                     data.enforceInterface("moe.shizuku.server.IRemoteProcess");
                     reply.writeNoException();
-                    reply.writeParcelable(pipeWith(result.stdout), 0);
+                    writeTypedFd(reply, pipeWith(result.stdout));
                     return true;
                 case 3:
                     data.enforceInterface("moe.shizuku.server.IRemoteProcess");
                     reply.writeNoException();
-                    reply.writeParcelable(pipeWith(result.stderr), 0);
+                    writeTypedFd(reply, pipeWith(result.stderr));
                     return true;
                 case 4: // waitFor
                 case 5: // exitValue

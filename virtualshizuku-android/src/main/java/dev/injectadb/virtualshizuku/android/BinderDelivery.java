@@ -4,21 +4,24 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
-
-import moe.shizuku.api.BinderContainer;
+import android.os.Parcel;
+import android.os.Parcelable;
 
 /**
  * Delivers the VirtualShizuku binder to a virtual app the same way the real
  * Shizuku server does: a ContentProvider.call("sendBinder") to the app's
- * {@code <package>.shizuku} authority, with the binder wrapped in a
- * BinderContainer parcelable. Inside PixelBox this call must be routed by
- * the container's provider proxy to the virtual app's provider.
+ * {@code <package>.shizuku} authority, with the binder wrapped in the app's
+ * own BinderContainer parcelable. Inside PixelBox we are injected into the
+ * app process, so the provider is instantiated and called in-process first.
  *
  * Apps that do not declare ShizukuProvider simply fail delivery, which is
  * the correct outcome: they cannot use Shizuku anyway.
  */
 public final class BinderDelivery {
     private BinderDelivery() {}
+
+    private static ClassLoader cachedContainerLoader;
+    private static Class<?> cachedContainerClass;
 
     public static boolean deliver(Context context, String virtualPackage, IBinder serviceBinder) {
         // Direct in-process delivery first: we are injected into the app
@@ -32,21 +35,33 @@ public final class BinderDelivery {
             android.util.Log.d("VirtualShizuku", "delivered via dex scan to " + virtualPackage);
             return true;
         }
-        if (deliverViaProviderInstance(context, virtualPackage, serviceBinder)) {
+        Parcelable container = makeAppBinderContainer(context, serviceBinder);
+        if (container != null
+                && deliverViaProviderInstance(context, virtualPackage, container)) {
             android.util.Log.d("VirtualShizuku", "delivered via provider instance to " + virtualPackage);
             return true;
         }
-        Bundle extras = new Bundle();
-        extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, new BinderContainer(serviceBinder));
-        try {
-            Bundle reply = context.getContentResolver().call(
-                    Uri.parse("content://" + virtualPackage + ".shizuku"),
-                    ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
-            android.util.Log.d("VirtualShizuku", "provider call reply=" + reply + " for " + virtualPackage);
-            if (reply != null) return true;
-        } catch (Throwable ignored) {
+        // Cross-provider fallback. Never treat a non-null (usually empty)
+        // reply as success: ContentProviderStub turns provider exceptions
+        // into an empty Bundle, which previously made failed deliveries
+        // look successful. The app's own container class must be used and
+        // the binder must be observable in the client afterwards.
+        if (container == null) container = makeAppBinderContainer(context, serviceBinder);
+        if (container != null) {
+            Bundle extras = new Bundle();
+            extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, container);
+            try {
+                Bundle reply = context.getContentResolver().call(
+                        Uri.parse("content://" + virtualPackage + ".shizuku"),
+                        ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
+                boolean delivered = isBinderDelivered(context);
+                android.util.Log.d("VirtualShizuku", "provider call reply=" + reply
+                        + " delivered=" + delivered + " for " + virtualPackage);
+                if (reply != null && delivered) return true;
+            } catch (Throwable ignored) {
+            }
         }
-        return deliverDirect(context, virtualPackage, serviceBinder);
+        return false;
     }
 
     /**
@@ -81,6 +96,13 @@ public final class BinderDelivery {
      */
     public static boolean deliverViaProviderInstance(Context context, String virtualPackage,
                                                      IBinder serviceBinder) {
+        Parcelable container = makeAppBinderContainer(context, serviceBinder);
+        return container != null
+                && deliverViaProviderInstance(context, virtualPackage, container);
+    }
+
+    private static boolean deliverViaProviderInstance(Context context, String virtualPackage,
+                                                      Parcelable container) {
         try {
             android.content.pm.ProviderInfo info = context.getPackageManager()
                     .resolveContentProvider(virtualPackage + ".shizuku", 0);
@@ -90,9 +112,7 @@ public final class BinderDelivery {
             clazz.getMethod("attachInfo", Context.class, android.content.pm.ProviderInfo.class)
                     .invoke(provider, context, info);
             Bundle extras = new Bundle();
-            android.os.Parcelable container = makeAppBinderContainer(context, serviceBinder);
-            extras.putParcelable(ShizukuProtocol.EXTRA_BINDER,
-                    container != null ? container : new BinderContainer(serviceBinder));
+            extras.putParcelable(ShizukuProtocol.EXTRA_BINDER, container);
             Object reply = clazz.getMethod("call", String.class, String.class, Bundle.class)
                     .invoke(provider, ShizukuProtocol.PROVIDER_METHOD_SEND_BINDER, null, extras);
             return reply != null;
@@ -145,46 +165,39 @@ public final class BinderDelivery {
     }
 
     /**
-     * R8 renames BinderContainer too (e.g. p5.a), so handing the provider
-     * our own BinderContainer class fails its cast. Find the app's own
-     * container class in its dex — a Parcelable with a single IBinder
-     * field — instantiate it and set the binder.
+     * R8 can rename BinderContainer (e.g. p5.a) and can also strip its
+     * IBinder/no-arg constructors on the client side: the provider only
+     * needs the Parcel constructor/CREATOR. Find the app's class and build
+     * it through CREATOR/Parcel, then IBinder/no-arg constructors, so the
+     * object has the exact class expected by the provider's cast.
      */
-    private static android.os.Parcelable makeAppBinderContainer(Context context,
-                                                                IBinder serviceBinder) {
+    private static Parcelable makeAppBinderContainer(Context context, IBinder serviceBinder) {
         try {
-            java.util.List<String> classNames = listAppDexClasses(context);
-            // Exact name via the app's own classloader first, but only when
-            // the app itself actually ships moe.shizuku.api.BinderContainer.
-            // Resolving the name through a parent class loader can return
-            // the engine's own copy; passing that instance to the app's
-            // provider then fails its cast to the app's (possibly renamed)
-            // class. In that case fall through to the scan below.
+            ClassLoader loader = context.getClassLoader();
+            if (cachedContainerClass != null && cachedContainerLoader == loader) {
+                Parcelable p = createBinderContainer(cachedContainerClass, serviceBinder);
+                if (p != null) return p;
+            }
+            // Exact name only when defined by the app's own class loader.
+            // Resolving it through the parent loader returns the engine's
+            // own copy, which the app's provider cannot cast to its class.
             try {
-                if (classNames.contains("moe.shizuku.api.BinderContainer")) {
-                    Class<?> exact = Class.forName("moe.shizuku.api.BinderContainer",
-                            false, context.getClassLoader());
-                    Object instance;
-                    try {
-                        instance = exact.getDeclaredConstructor(IBinder.class)
-                                .newInstance(serviceBinder);
-                    } catch (NoSuchMethodException e) {
-                        instance = exact.getDeclaredConstructor().newInstance();
-                        for (java.lang.reflect.Field f : exact.getDeclaredFields()) {
-                            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
-                            if (IBinder.class.isAssignableFrom(f.getType())) {
-                                f.setAccessible(true);
-                                f.set(instance, serviceBinder);
-                            }
-                        }
+                Class<?> exact = Class.forName("moe.shizuku.api.BinderContainer",
+                        false, loader);
+                if (exact.getClassLoader() == loader) {
+                    Parcelable instance = createBinderContainer(exact, serviceBinder);
+                    if (instance != null) {
+                        cachedContainerLoader = loader;
+                        cachedContainerClass = exact;
+                        android.util.Log.d("VirtualShizuku",
+                                "app BinderContainer class: moe.shizuku.api.BinderContainer (exact)");
+                        return instance;
                     }
-                    android.util.Log.d("VirtualShizuku",
-                            "app BinderContainer class: moe.shizuku.api.BinderContainer (exact)");
-                    return (android.os.Parcelable) instance;
                 }
             } catch (Throwable t) {
                 android.util.Log.d("VirtualShizuku", "exact BinderContainer lookup: " + t);
             }
+            java.util.List<String> classNames = listAppDexClasses(context);
             int scanned = 0;
             for (String name : classNames) {
                 scanned++;
@@ -192,58 +205,149 @@ public final class BinderDelivery {
                         || name.startsWith("kotlin.") || name.startsWith("androidx.")) continue;
                 Class<?> clazz;
                 try {
-                    clazz = Class.forName(name, false, context.getClassLoader());
+                    clazz = Class.forName(name, false, loader);
                 } catch (Throwable t) {
                     continue;
                 }
-                if (!android.os.Parcelable.class.isAssignableFrom(clazz)) continue;
-                java.lang.reflect.Field binderField = null;
+                if (clazz.getClassLoader() != loader) continue;
+                if (!Parcelable.class.isAssignableFrom(clazz)) continue;
                 int fieldCount = 0;
+                boolean hasBinderField = false;
                 for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
                     if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
                     fieldCount++;
-                    if (IBinder.class.isAssignableFrom(f.getType())) binderField = f;
+                    if (IBinder.class.isAssignableFrom(f.getType())) hasBinderField = true;
                 }
-                if (binderField == null) continue;
-                if (fieldCount > 2) {
-                    android.util.Log.d("VirtualShizuku", "BinderContainer candidate "
-                            + name + " fields=" + fieldCount);
-                    continue;
-                }
-                try {
-                    Object instance;
-                    try {
-                        instance = clazz.getDeclaredConstructor().newInstance();
-                    } catch (NoSuchMethodException e) {
-                        instance = clazz.getDeclaredConstructor(IBinder.class)
-                                .newInstance(serviceBinder);
-                    }
-                    binderField.setAccessible(true);
-                    binderField.set(instance, serviceBinder);
+                if (!hasBinderField || fieldCount > 3) continue;
+                Parcelable instance = createBinderContainer(clazz, serviceBinder);
+                if (instance != null) {
+                    cachedContainerLoader = loader;
+                    cachedContainerClass = clazz;
                     android.util.Log.d("VirtualShizuku", "app BinderContainer class: " + name);
-                    return (android.os.Parcelable) instance;
-                } catch (Throwable ignored) {
+                    return instance;
                 }
             }
             android.util.Log.d("VirtualShizuku", "BinderContainer scan found none, scanned="
                     + scanned);
-            // Diagnostic: inspect the class named in the cast error.
-            try {
-                Class<?> c = Class.forName("p5.a", false, context.getClassLoader());
-                StringBuilder sb = new StringBuilder("p5.a fields:");
-                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
-                    sb.append(' ').append(f.getType().getName()).append(' ').append(f.getName());
-                }
-                sb.append(" parcelable=").append(
-                        android.os.Parcelable.class.isAssignableFrom(c));
-                android.util.Log.d("VirtualShizuku", sb.toString());
-            } catch (Throwable t) {
-                android.util.Log.d("VirtualShizuku", "p5.a lookup: " + t);
-            }
         } catch (Throwable t) {
             android.util.Log.d("VirtualShizuku", "BinderContainer scan failed: " + t);
         }
         return null;
+    }
+
+    /**
+     * Instantiate a BinderContainer-shaped Parcelable. The Parcel-based
+     * paths match the wire format the provider expects and survive R8
+     * removing the convenience constructors.
+     */
+    private static Parcelable createBinderContainer(Class<?> clazz, IBinder serviceBinder) {
+        if (clazz == null || !Parcelable.class.isAssignableFrom(clazz)) return null;
+        // 1. CREATOR.createFromParcel(Parcel): the same path a provider uses.
+        try {
+            java.lang.reflect.Field creatorField = findDeclaredField(clazz, "CREATOR");
+            if (creatorField != null) {
+                creatorField.setAccessible(true);
+                Object creator = creatorField.get(null);
+                if (creator instanceof Parcelable.Creator) {
+                    Parcel p = Parcel.obtain();
+                    try {
+                        p.writeStrongBinder(serviceBinder);
+                        p.setDataPosition(0);
+                        Object obj = ((Parcelable.Creator<?>) creator).createFromParcel(p);
+                        if (obj instanceof Parcelable) {
+                            setBinderField(clazz, obj, serviceBinder);
+                            return (Parcelable) obj;
+                        }
+                    } finally {
+                        p.recycle();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 2. Parcel constructor.
+        try {
+            java.lang.reflect.Constructor<?> ctor = clazz.getDeclaredConstructor(Parcel.class);
+            ctor.setAccessible(true);
+            Parcel p = Parcel.obtain();
+            try {
+                p.writeStrongBinder(serviceBinder);
+                p.setDataPosition(0);
+                Object obj = ctor.newInstance(p);
+                if (obj instanceof Parcelable) {
+                    setBinderField(clazz, obj, serviceBinder);
+                    return (Parcelable) obj;
+                }
+            } finally {
+                p.recycle();
+            }
+        } catch (Throwable ignored) {
+        }
+        // 3. IBinder constructor.
+        try {
+            java.lang.reflect.Constructor<?> ctor = clazz.getDeclaredConstructor(IBinder.class);
+            ctor.setAccessible(true);
+            Object obj = ctor.newInstance(serviceBinder);
+            if (obj instanceof Parcelable) {
+                setBinderField(clazz, obj, serviceBinder);
+                return (Parcelable) obj;
+            }
+        } catch (Throwable ignored) {
+        }
+        // 4. No-arg constructor plus direct field assignment.
+        try {
+            java.lang.reflect.Constructor<?> ctor = clazz.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Object obj = ctor.newInstance();
+            if (obj instanceof Parcelable) {
+                setBinderField(clazz, obj, serviceBinder);
+                return (Parcelable) obj;
+            }
+        } catch (Throwable ignored) {
+        }
+        android.util.Log.d("VirtualShizuku", "cannot construct BinderContainer " + clazz.getName());
+        return null;
+    }
+
+    private static java.lang.reflect.Field findDeclaredField(Class<?> clazz, String name) {
+        while (clazz != null) {
+            try {
+                return clazz.getDeclaredField(name);
+            } catch (NoSuchFieldException e) {
+                clazz = clazz.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    private static void setBinderField(Class<?> clazz, Object instance, IBinder serviceBinder) {
+        try {
+            Class<?> c = clazz;
+            while (c != null) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    if (!IBinder.class.isAssignableFrom(f.getType())) continue;
+                    try {
+                        f.setAccessible(true);
+                        if (f.get(instance) != serviceBinder) f.set(instance, serviceBinder);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                c = c.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isBinderDelivered(Context context) {
+        try {
+            Class<?> shizuku = Class.forName("rikka.shizuku.Shizuku", false,
+                    context.getClassLoader());
+            Object ping = shizuku.getMethod("pingBinder").invoke(null);
+            return Boolean.TRUE.equals(ping);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /**
