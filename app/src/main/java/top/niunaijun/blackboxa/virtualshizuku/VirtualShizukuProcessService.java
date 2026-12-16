@@ -153,6 +153,13 @@ public class VirtualShizukuProcessService extends Service {
             }
             android.system.Os.setenv("PATH",
                     dir.getAbsolutePath() + ":" + System.getenv("PATH"), true);
+            try {
+                String logDir = new File(
+                        top.niunaijun.blackbox.core.env.BEnvironment.getSystemDir(),
+                        "debug_logs").getAbsolutePath();
+                android.system.Os.setenv("VSHIZUKU_LOG_DIR", logDir, true);
+            } catch (Throwable ignored) {
+            }
             Log.i(TAG, "shims installed in " + dir);
         } catch (Throwable t) {
             Log.w(TAG, "shim install failed: " + t.getMessage());

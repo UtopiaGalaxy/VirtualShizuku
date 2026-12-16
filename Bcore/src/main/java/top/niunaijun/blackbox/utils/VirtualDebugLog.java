@@ -18,6 +18,7 @@ public final class VirtualDebugLog {
     private static volatile String sPackage;
     private static final Object LOCK = new Object();
     private static FileOutputStream sOut;
+    private static FileOutputStream sOutAll;
     private static final ThreadLocal<Boolean> IN_APPEND = new ThreadLocal<>();
     private static final ThreadLocal<SimpleDateFormat> FORMAT =
             new ThreadLocal<SimpleDateFormat>() {
@@ -35,6 +36,9 @@ public final class VirtualDebugLog {
                 try { sOut.close(); } catch (Throwable ignored) {}
                 sOut = null;
             }
+            if (sOutAll == null) {
+                // lazily opened in append; close if configure changes package
+            }
             sPackage = packageName;
             sDir = dir;
         }
@@ -42,6 +46,11 @@ public final class VirtualDebugLog {
 
     public static String packageName() {
         return sPackage;
+    }
+
+    private static String clean(String value) {
+        if (value == null) return "";
+        return value.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
     }
 
     public static File logFile(String packageName) {
@@ -71,20 +80,31 @@ public final class VirtualDebugLog {
                     file.renameTo(old);
                 }
                 if (sOut == null) sOut = new FileOutputStream(file, true);
+                File allFile = new File(dir, "all.log");
+                if (sOutAll == null) sOutAll = new FileOutputStream(allFile, true);
                 char level = "VDIWEF".charAt(Math.max(0, Math.min(5, priority)));
                 long now = System.currentTimeMillis();
+                int uid = android.os.Process.myUid();
                 int pid = android.os.Process.myPid();
                 int tid = android.os.Process.myTid();
-                String line = FORMAT.get().format(new Date(now)) + " " + pid + " " + tid
-                        + " " + level + "/" + (tag != null ? tag : "")
-                        + ": " + (msg != null ? msg : "") + "\n";
-                sOut.write(line.getBytes(StandardCharsets.UTF_8));
+                // Structured record (tab separated, 8 columns):
+                // epochMillis, uid, pid, tid, level, tag, package, message
+                String line = now + "\t" + uid + "\t" + pid + "\t" + tid + "\t"
+                        + level + "\t" + clean(tag) + "\t" + clean(pkg) + "\t"
+                        + clean(msg) + "\n";
+                byte[] bytes = line.getBytes(StandardCharsets.UTF_8);
+                sOut.write(bytes);
+                sOutAll.write(bytes);
             }
         } catch (Throwable ignored) {
             synchronized (LOCK) {
                 if (sOut != null) {
                     try { sOut.close(); } catch (Throwable ignored2) {}
                     sOut = null;
+                }
+                if (sOutAll != null) {
+                    try { sOutAll.close(); } catch (Throwable ignored2) {}
+                    sOutAll = null;
                 }
             }
         } finally {

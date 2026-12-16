@@ -343,15 +343,19 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     public List<String> readVirtualLogs(String requestingPackage, String targetPackage,
                                         int maxLines) {
         List<String> out = new ArrayList<>();
-        if (targetPackage == null || targetPackage.isEmpty()) targetPackage = requestingPackage;
         String systemDir = systemDirPath();
-        if (systemDir == null || targetPackage == null) return out;
+        if (systemDir == null) return out;
         File dir = new File(systemDir, "debug_logs");
         List<File> files = new ArrayList<>();
-        File old = new File(dir, targetPackage + ".log.1");
-        File cur = new File(dir, targetPackage + ".log");
-        if (old.isFile()) files.add(old);
-        if (cur.isFile()) files.add(cur);
+        if (targetPackage == null || targetPackage.isEmpty()) {
+            File all = new File(dir, "all.log");
+            if (all.isFile()) files.add(all);
+        } else {
+            File old = new File(dir, targetPackage + ".log.1");
+            File cur = new File(dir, targetPackage + ".log");
+            if (old.isFile()) files.add(old);
+            if (cur.isFile()) files.add(cur);
+        }
         int limit = maxLines > 0 ? maxLines : 2000;
         for (File f : files) {
             try {
@@ -370,14 +374,14 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public boolean clearVirtualLogs(String requestingPackage, String targetPackage) {
-        if (targetPackage == null || targetPackage.isEmpty()) targetPackage = requestingPackage;
         String systemDir = systemDirPath();
-        if (systemDir == null || targetPackage == null) return false;
+        if (systemDir == null) return false;
         File dir = new File(systemDir, "debug_logs");
+        File[] files = dir.listFiles();
         boolean ok = true;
-        for (String name : new String[]{targetPackage + ".log", targetPackage + ".log.1"}) {
-            File f = new File(dir, name);
-            if (!f.exists()) continue;
+        if (files == null) return true;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".log")) continue;
             try (java.io.FileOutputStream ignored = new java.io.FileOutputStream(f, false)) {
                 // truncate while the app's append stream stays valid (O_APPEND)
             } catch (Throwable t) {

@@ -24,7 +24,8 @@ public final class DebugCommandsTest {
         File root = Files.createTempDirectory("vshizuku-fs").toFile();
         List<String> logs = new ArrayList<>(Arrays.asList(
                 "12-16 20:00:00.000 100 101 D/Target: hello",
-                "12-16 20:00:01.000 100 102 E/Other: error"));
+                "12-16 20:00:01.000 100 102 E/Other: error",
+                "1797424817981\t10230\t100\t101\tD\tTarget\tcom.example.a\thello2"));
 
         VirtualContainer container = new VirtualContainer() {
             public List<String> listVirtualPackages(String p) { return Arrays.asList("com.example.a"); }
@@ -78,6 +79,10 @@ public final class DebugCommandsTest {
 
         String logOut = shell.execute("x", "logcat -s Target").stdout;
         check("logcat tag", logOut.contains("hello") && !logOut.contains("Other"));
+        String logFoxFormat = shell.execute("x",
+                "logcat -v uid -v epoch -T 1797424817.000").stdout;
+        check("logcat uid/epoch format", logFoxFormat.contains(
+                "1797424817.981 10230 100 101 D Target: hello2"));
         check("content insert/query",
                 shell.execute("x", "content insert --uri content://settings/system --bind name:s:foo --bind value:s:bar").exitCode == 0
                         && shell.execute("x", "content query --uri content://settings/system --where \"name='foo'\"").stdout.contains("value=bar"));

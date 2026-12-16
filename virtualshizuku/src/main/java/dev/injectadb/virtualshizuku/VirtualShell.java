@@ -212,8 +212,12 @@ public final class VirtualShell {
     }
 
     private ShellCommandHandler.ShellResult logcat(String pkg, String[] args) {
+        if (args.length > 0 && args[0].equals("--audit")) return ok("");
         int tail = 0;
         boolean clear = false;
+        boolean formatUid = false;
+        boolean formatEpoch = false;
+        long startTime = -1;
         java.util.Set<String> tags = new java.util.HashSet<>();
         String pidFilter = null;
         String target = null;
@@ -224,26 +228,43 @@ public final class VirtualShell {
                 try { tail = Integer.parseInt(args[++i]); } catch (NumberFormatException ignored) {}
                 continue;
             }
+            if (a.equals("-T") && i + 1 < args.length) {
+                startTime = parseLogcatEpoch(args[++i]); continue;
+            }
             if (a.equals("-s") && i + 1 < args.length) {
                 tags.add(args[++i]); continue;
             }
             if (a.equals("--pid") && i + 1 < args.length) { pidFilter = args[++i]; continue; }
             if (a.startsWith("--pid=")) { pidFilter = a.substring("--pid=".length()); continue; }
             if (a.equals("--package") && i + 1 < args.length) { target = args[++i]; continue; }
-            if (a.equals("-v") && i + 1 < args.length) { i++; continue; }
+            if (a.equals("-v") && i + 1 < args.length) {
+                String fmt = args[++i];
+                if (fmt.equals("uid")) formatUid = true;
+                else if (fmt.equals("epoch")) formatEpoch = true;
+                else if (fmt.equals("threadtime")) { formatUid = false; formatEpoch = false; }
+                continue;
+            }
         }
-        if (target == null) target = container.foregroundPackage();
-        if (target == null) target = pkg;
         if (clear) {
             return container.clearVirtualLogs(pkg, target) ? ok("") : error("logcat: cannot clear logs\n");
         }
         java.util.List<String> lines = container.readVirtualLogs(pkg, target, tail > 0 ? tail : 2000);
         StringBuilder out = new StringBuilder();
         for (String line : lines) {
+            LogcatFormat.Entry entry = LogcatFormat.parseLine(line);
+            if (entry != null) {
+                if (pidFilter != null && !pidFilter.equals(entry.pid)) continue;
+                if (startTime >= 0 && entry.epochMillis < startTime) continue;
+                if (!tags.isEmpty() && !tags.contains(entry.tag)) continue;
+                out.append(LogcatFormat.format(entry, formatUid, formatEpoch)).append("\n");
+                continue;
+            }
+            // Legacy threadtime line (written by older builds).
             if (pidFilter != null) {
                 String[] parts = line.trim().split("\\s+");
                 if (parts.length < 3 || !parts[2].equals(pidFilter)) continue;
             }
+            if (startTime >= 0) continue;
             if (!tags.isEmpty()) {
                 boolean match = false;
                 for (String t : tags) if (line.contains("/" + t + ":")) { match = true; break; }
@@ -253,6 +274,23 @@ public final class VirtualShell {
             if (!line.endsWith("\n")) out.append("\n");
         }
         return ok(out.toString());
+    }
+
+    private static long parseLogcatEpoch(String value) {
+        try {
+            int dot = value.indexOf('.');
+            long seconds = Long.parseLong(dot < 0 ? value : value.substring(0, dot));
+            long millis = 0;
+            if (dot >= 0) {
+                String fraction = value.substring(dot + 1);
+                while (fraction.length() < 3) fraction += "0";
+                if (fraction.length() > 3) fraction = fraction.substring(0, 3);
+                millis = Long.parseLong(fraction);
+            }
+            return seconds * 1000 + millis;
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     private ShellCommandHandler.ShellResult content(String pkg, String[] args) {
