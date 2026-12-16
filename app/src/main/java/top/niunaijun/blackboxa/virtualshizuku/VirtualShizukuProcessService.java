@@ -22,7 +22,10 @@ import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -175,17 +178,16 @@ public class VirtualShizukuProcessService extends Service {
             dir.mkdirs();
             String apk = getApplicationInfo().sourceDir;
             String nativeHelper = installNativeShimHelper();
-            String[] commands = {
-                    "dumpsys", "pm", "am", "cmd", "dpm", "settings", "appops",
-                    "input", "screencap", "uiautomator", "screenrecord",
-                    "getprop", "setprop", "service", "wm", "svc",
-                    "id", "whoami", "echo",
-                    "logcat", "content", "device_config", "locksettings", "ime",
+            Set<String> commands = new LinkedHashSet<>();
+            // Command handlers register themselves in CommandRouter; adding a
+            // new VirtualCommand automatically installs its PATH shim.
+            if (shell != null) commands.addAll(shell.supportedCommands());
+            Collections.addAll(commands,
+                    "screenrecord",
                     "ls", "cat", "stat", "mkdir", "rm", "rmdir", "mv", "cp",
                     "chmod", "readlink", "realpath", "find", "grep", "head",
                     "tail", "wc", "df", "du", "ps", "pidof", "kill", "uname",
-                    "date", "sleep", "test", "[", "true", "false", "printf"
-            };
+                    "date", "sleep", "test", "[", "true", "false", "printf");
             for (String cmd : commands) {
                 File shim = new File(dir, cmd);
                 shim.delete();

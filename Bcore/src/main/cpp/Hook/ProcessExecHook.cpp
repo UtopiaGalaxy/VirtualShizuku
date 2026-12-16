@@ -126,6 +126,51 @@ std::string basenameOf(const std::string &path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+bool startsWith(const std::string &value, const char *prefix) {
+    size_t n = strlen(prefix);
+    return value.size() >= n && value.compare(0, n, prefix) == 0;
+}
+
+bool shimExists(const std::string &shimDir, const std::string &name) {
+    if (shimDir.empty() || name.empty()) return false;
+    if (name.find('/') != std::string::npos) return false;
+    std::string path = shimDir + "/" + name;
+    return access(path.c_str(), X_OK) == 0;
+}
+
+// Hardcoded "/system/bin/pm" or "/system/xbin/settings" bypasses PATH.
+// Rewrite those tokens to the shim directory for shell scripts, matching a
+// real shell shim environment while keeping the underlying argv exact.
+void rewriteAbsoluteCommands(std::string &text, const std::string &shimDir) {
+    if (text.empty() || shimDir.empty()) return;
+    static const char *roots[] = {"/system/bin/", "/system/xbin/"};
+    for (const char *root : roots) {
+        size_t pos = 0;
+        size_t rootLen = strlen(root);
+        while ((pos = text.find(root, pos)) != std::string::npos) {
+            size_t nameStart = pos + rootLen;
+            size_t end = nameStart;
+            while (end < text.size()) {
+                unsigned char c = static_cast<unsigned char>(text[end]);
+                if (!(isalnum(c) || c == '_' || c == '-' || c == '.')) break;
+                ++end;
+            }
+            if (end == nameStart) {
+                pos = nameStart;
+                continue;
+            }
+            std::string name = text.substr(nameStart, end - nameStart);
+            if (shimExists(shimDir, name)) {
+                std::string replacement = shimDir + "/" + name;
+                text.replace(pos, end - pos, replacement);
+                pos += replacement.size();
+            } else {
+                pos = end;
+            }
+        }
+    }
+}
+
 std::vector<std::pair<std::string, std::string>> buildMappings() {
     std::vector<std::pair<std::string, std::string>> maps;
     std::string tmp = envValue("VSHIZUKU_TMP_DIR");
@@ -234,6 +279,7 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
         for (size_t i = 0; i < args.size(); ++i) {
             if (args[i] == "-c" && i + 1 < args.size()) {
                 args[i + 1] = mapPaths(args[i + 1], maps);
+                rewriteAbsoluteCommands(args[i + 1], shimDir);
                 for (size_t j = i + 2; j < args.size(); ++j) {
                     args[j] = mapPaths(args[j], maps);
                 }
@@ -248,6 +294,11 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
         for (auto &arg : args) arg = mapPaths(arg, maps);
     }
     progStr = mapPaths(progStr, maps);
+    if (!isShell && shimExists(shimDir, basenameOf(progStr))
+            && (startsWith(progStr, "/system/bin/")
+                    || startsWith(progStr, "/system/xbin/"))) {
+        progStr = shimDir + "/" + basenameOf(progStr);
+    }
     jint outArgc = argc;
     if (isShell) {
         std::string fastProg;

@@ -1,0 +1,62 @@
+# Virtual Shell command routing
+
+The virtual shell no longer uses one large `switch (cmd)` with per-option
+branches. Shell syntax stays in the real `/system/bin/sh`; argv from every
+external command is delivered to the `:vshizuku` service, parsed, and routed.
+
+## Layers
+
+1. **Execution hook** (`Bcore/.../Hook/ProcessExecHook.cpp`)
+   - rewrites `java.lang.UNIXProcess.forkAndExec` before fork;
+   - maps `/data/local/tmp`, `/sdcard`, and the caller app's data dir;
+   - prepends the shim directory to `PATH` and keeps argv/stdin/cwd/env exact;
+   - rewrites hardcoded `/system/bin/<cmd>` and `/system/xbin/<cmd>` to the
+     corresponding shim when one exists.
+
+2. **Shim transport** (`tools/vshizuku-shim/shim.c`, `app/.../ShimMain.java`,
+   `app/.../VirtualShizukuProcessService.java`)
+   - binary framed requests: package, cwd, argv, stdin;
+   - responses carry raw stdout/stderr and exit code;
+   - the ARM native helper handles the common path; app_process remains the
+     fallback and streaming-logcat helper.
+
+3. **Command registry** (`virtualshizuku/.../CommandRouter.java`)
+   - `VirtualCommand` implementations register by name and alias;
+   - `OptionParser` handles `-x`, `-xyz`, `--flag`, `--flag=value`, `-x value`,
+     `--`, and options before or after positionals;
+   - capability is derived per handler (and per subcommand where applicable)
+     before the policy check.
+
+4. **Shared virtual state** (`VirtualDeviceState.java`)
+   - properties, settings, device_config, display size/density, battery,
+     lockscreen and other container-visible state live in one object;
+   - command handlers only mutate this state or call `VirtualContainer`.
+
+## Current command handlers
+
+`pm`, `am`, `settings`, `appops`, `dumpsys`, `content`, `device_config`,
+`locksettings`, `ime`, `logcat`, `dpm`, `input`, `screencap`, `uiautomator`,
+`cmd`, and the system aliases (`id`, `whoami`, `pwd`, `echo`, `wm`,
+`getprop`, `setprop`, `service`, `svc`).
+
+`cmd` reuses the same handlers for `package`, `activity`, `appops`, and
+`input`. Adding a handler to `CommandRouter` automatically exposes both its
+top-level command and its PATH shim (the dedicated process builds the shim
+list from `VirtualShell.supportedCommands()`, with file utilities and the
+explicit `screenrecord` rejection kept as legacy shims).
+
+## Adding coverage
+
+- Add a `VirtualCommand` for the command family, register it in
+  `VirtualShell.registerCommands()`, and declare its value-taking options in
+  an `OptionParser`. Do not add option-specific branches to the shell.
+- Add a service method or container contract when the operation needs host
+  state; container operations that are not implemented still return an
+  explicit error instead of faking success.
+- Shared virtual services should be reused by both CLI handlers and future
+  `RemoteTransactRouter` Parcel codecs so Binder wrappers and shell commands
+  see the same state.
+
+File utilities continue to go through `VirtualFileCommands` for now; they
+already receive stdin/cwd and support the common GNU/Android options used by
+agent probes (`grep -m/-E/-o/-c`, `head -c`, `wc` on stdin).

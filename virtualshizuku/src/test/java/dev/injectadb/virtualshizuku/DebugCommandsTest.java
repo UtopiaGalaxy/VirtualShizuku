@@ -127,6 +127,24 @@ public final class DebugCommandsTest {
         shell.setProperty("ro.build.version.sdk", "29");
         check("getprop seeded",
                 shell.execute("x", "getprop ro.build.version.sdk").stdout.trim().equals("29"));
+        check("getprop list", shell.execute("x", "getprop").stdout
+                .contains("[ro.build.version.sdk]: [29]"));
+        check("pm option ordering",
+                shell.execute("x", "pm list --user 0 packages -f")
+                        .stdout.startsWith("package:"));
+        check("am start-activity options",
+                shell.execute("x", "am start-activity --user 0 -n com.example.a/.Main "
+                        + "-a android.intent.action.VIEW").exitCode == 0);
+        check("settings option ordering",
+                shell.execute("x", "settings --user 0 put global optkey optval").exitCode == 0
+                        && shell.execute("x", "settings get global optkey").stdout.trim()
+                        .equals("optval"));
+        check("wm density option", shell.execute("x", "wm density 480").stdout
+                .contains("480"));
+        check("cmd -l lists services", shell.execute("x", "cmd -l").stdout
+                .contains("package") && shell.execute("x", "cmd -l").stdout.contains("input"));
+        check("dumpsys -l lists services", shell.execute("x", "dumpsys -l").stdout
+                .contains("battery"));
 
         VirtualShell.DeviceSink device = new VirtualShell.DeviceSink() {
             public dev.injectadb.api.ShellCommandHandler.ShellResult input(String[] a) {
