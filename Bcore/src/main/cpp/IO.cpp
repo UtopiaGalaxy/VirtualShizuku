@@ -38,37 +38,37 @@ const char *IO::redirectPath(const char *__path) {
     
     if (strstr(__path, "resource-cache")) {
         ALOGD("Blocking resource-cache path: %s", __path);
-        return "/dev/null";
+        return strdup("/dev/null");
     }
     
     
     if (strstr(__path, "@idmap")) {
         ALOGD("Blocking idmap path: %s", __path);
-        return "/dev/null";
+        return strdup("/dev/null");
     }
     
     
     if (strstr(__path, "systemui") && (strstr(__path, ".frro") || strstr(__path, "-accent-") || strstr(__path, "-dynamic-") || strstr(__path, "-neutral-"))) {
         ALOGD("Blocking systemui problematic path: %s", __path);
-        return "/dev/null";
+        return strdup("/dev/null");
     }
     
     
     if (strstr(__path, "data@resource-cache@")) {
         ALOGD("Blocking data@resource-cache@ pattern: %s", __path);
-        return "/dev/null";
+        return strdup("/dev/null");
     }
     
     
     if (strstr(__path, ".frro")) {
         ALOGD("Blocking .frro file: %s", __path);
-        return "/dev/null";
+        return strdup("/dev/null");
     }
     
     
     if (strstr(__path, "systemui")) {
         ALOGD("Blocking systemui path: %s", __path);
-        return "/dev/null";
+        return strdup("/dev/null");
     }
 
     // If the path is already under a redirected root, leave it alone. This

@@ -9,6 +9,7 @@
 #include <JniHook/JniHook.h>
 #include <Hook/VMClassLoaderHook.h>
 #include <Hook/UnixFileSystemHook.h>
+#include <Hook/LibcFileHook.h>
 #include <Hook/FileSystemHook.h>
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
@@ -89,6 +90,7 @@ JavaVM *BoxCore::getJavaVM() {
 void nativeHook(JNIEnv *env) {
     BaseHook::init(env);
     UnixFileSystemHook::init(env);
+    LibcFileHook::init();
     FileSystemHook::init();
     VMClassLoaderHook::init(env);
 
