@@ -12,15 +12,19 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
+import android.os.Build;
 import android.util.Log;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import dalvik.system.DexClassLoader;
 import dev.injectadb.api.Capability;
@@ -148,6 +152,8 @@ public class VirtualShizukuProcessService extends Service {
             android.system.Os.setenv("VSHIZUKU_TMP_DIR", tmp.getAbsolutePath(), true);
             android.system.Os.setenv("VSHIZUKU_SDCARD_DIR", sdcard.getAbsolutePath(), true);
             android.system.Os.setenv("VSHIZUKU_SHIM_DIR", shimDir.getAbsolutePath(), true);
+            android.system.Os.setenv("VSHIZUKU_APK",
+                    getApplicationInfo().sourceDir, true);
         } catch (Throwable t) {
             Log.w(TAG, "exec environment setup failed: " + t.getMessage());
         }
@@ -168,6 +174,7 @@ public class VirtualShizukuProcessService extends Service {
             File dir = new File(getFilesDir(), "vshizuku-bin");
             dir.mkdirs();
             String apk = getApplicationInfo().sourceDir;
+            String nativeHelper = installNativeShimHelper();
             String[] commands = {
                     "dumpsys", "pm", "am", "cmd", "dpm", "settings", "appops",
                     "input", "screencap", "uiautomator", "screenrecord",
@@ -181,13 +188,24 @@ public class VirtualShizukuProcessService extends Service {
             };
             for (String cmd : commands) {
                 File shim = new File(dir, cmd);
-                try (FileWriter w = new FileWriter(shim)) {
-                    w.write("#!/system/bin/sh\n"
-                            + "exec /system/bin/app_process -cp " + apk + " /system/bin "
-                            + "top.niunaijun.blackboxa.virtualshizuku.ShimMain "
-                            + cmd + " \"$@\"\n");
+                shim.delete();
+                boolean linked = false;
+                if (nativeHelper != null) {
+                    try {
+                        android.system.Os.symlink(nativeHelper, shim.getAbsolutePath());
+                        linked = true;
+                    } catch (Throwable ignored) {
+                    }
                 }
-                shim.setExecutable(true, false);
+                if (!linked) {
+                    try (FileWriter w = new FileWriter(shim)) {
+                        w.write("#!/system/bin/sh\n"
+                                + "exec /system/bin/app_process -cp " + apk + " /system/bin "
+                                + "top.niunaijun.blackboxa.virtualshizuku.ShimMain "
+                                + cmd + " \"$@\"\n");
+                    }
+                    shim.setExecutable(true, false);
+                }
             }
             android.system.Os.setenv("PATH",
                     dir.getAbsolutePath() + ":" + System.getenv("PATH"), true);
@@ -202,6 +220,53 @@ public class VirtualShizukuProcessService extends Service {
         } catch (Throwable t) {
             Log.w(TAG, "shim install failed: " + t.getMessage());
         }
+    }
+
+    /**
+     * Extract the tiny syscall-only helper from assets and verify the kernel
+     * allows executing it. Falling back to the app_process shims keeps
+     * compatibility, but the helper cuts each command from ~700ms to a few ms.
+     */
+    private String installNativeShimHelper() {
+        String[] abis = Build.SUPPORTED_ABIS;
+        File dir = new File(getFilesDir(), "vshizuku-shim-native");
+        dir.mkdirs();
+        for (String abi : abis) {
+            if (abi == null) continue;
+            File outFile = new File(dir, "vshizuku-shim");
+            try (InputStream in = getAssets().open("vshizuku-shim/" + abi + "/vshizuku-shim");
+                 FileOutputStream out = new FileOutputStream(outFile)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (Throwable t) {
+                continue;
+            }
+            try {
+                android.system.Os.chmod(outFile.getAbsolutePath(), 0755);
+            } catch (Throwable ignored) {
+                outFile.setExecutable(true, false);
+            }
+            Process probe = null;
+            try {
+                probe = new ProcessBuilder(outFile.getAbsolutePath(), "--selftest")
+                        .redirectErrorStream(true).start();
+                boolean finished = probe.waitFor(2, TimeUnit.SECONDS);
+                int exit = finished ? probe.exitValue() : -1;
+                if (finished && exit == 0) {
+                    Log.i(TAG, "native shim helper ready for " + abi);
+                    return outFile.getAbsolutePath();
+                }
+                Log.w(TAG, "native shim selftest failed for " + abi + " exit=" + exit);
+            } catch (Throwable t) {
+                Log.w(TAG, "native shim selftest error for " + abi + ": " + t);
+            } finally {
+                if (probe != null) {
+                    try { probe.destroyForcibly(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return null;
     }
 
     /** Shim requests: first line package, second line command; reply stdout then exit code line. */

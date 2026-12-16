@@ -2,6 +2,8 @@ package top.niunaijun.blackboxa.virtualshizuku.debug;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -59,6 +61,8 @@ public final class VirtualDebugAgent {
     private static String sSocketName;
     private static Application sApp;
     private static volatile Activity resumedActivity;
+    private static volatile String sLastForegroundLine;
+    private static boolean sForegroundLogged;
 
     private VirtualDebugAgent() {}
 
@@ -107,7 +111,7 @@ public final class VirtualDebugAgent {
                 @Override public void onActivityStarted(Activity a) {}
                 @Override public void onActivityResumed(Activity a) {
                     resumedActivity = a;
-                    writeForeground();
+                    refreshForeground();
                 }
                 @Override public void onActivityPaused(Activity a) {}
                 @Override public void onActivityStopped(Activity a) {}
@@ -116,18 +120,63 @@ public final class VirtualDebugAgent {
                     if (resumedActivity == a) resumedActivity = null;
                 }
             });
+            // Some container builds do not dispatch Application lifecycle
+            // callbacks to virtual activities. Poll the live view roots so the
+            // foreground file and resumed activity are still registered.
+            Thread foregroundPoller = new Thread(new Runnable() {
+                @Override public void run() {
+                    while (true) {
+                        try {
+                            refreshForeground();
+                            Thread.sleep(100);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }, "vshizuku-debug-foreground");
+            foregroundPoller.setDaemon(true);
+            foregroundPoller.start();
+            Log.i(TAG, "debug agent started for " + packageName + " pid=" + Process.myPid());
         }
     }
 
-    private static void writeForeground() {
+    private static Activity activityFromViews() {
+        for (View root : rootViews()) {
+            Activity activity = unwrapActivity(root.getContext());
+            if (activity != null && !activity.isFinishing()) return activity;
+        }
+        return null;
+    }
+
+    private static Activity unwrapActivity(Context context) {
+        Context current = context;
+        while (current != null) {
+            if (current instanceof Activity) return (Activity) current;
+            if (!(current instanceof ContextWrapper)) break;
+            Context base = ((ContextWrapper) current).getBaseContext();
+            if (base == current) break;
+            current = base;
+        }
+        return null;
+    }
+
+    private static void refreshForeground() {
+        Activity activity = resumedActivity;
+        if (activity == null || activity.isFinishing()) activity = activityFromViews();
+        if (activity == null) return;
+        resumedActivity = activity;
         String pkg = sPackage;
         if (pkg == null || sSocketName == null) return;
+        String line = pkg + " " + Process.myPid() + " " + sSocketName + "\n";
+        if (line.equals(sLastForegroundLine)) return;
         try {
             File dir = new File(BEnvironment.getSystemDir(), DIR_NAME);
             if (!dir.exists()) dir.mkdirs();
             File tmp = new File(dir, FOREGROUND_FILE + "." + Process.myPid() + ".tmp");
             File out = new File(dir, FOREGROUND_FILE);
-            String line = pkg + " " + Process.myPid() + " " + sSocketName + "\n";
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(line.getBytes(StandardCharsets.UTF_8));
             }
@@ -137,7 +186,16 @@ public final class VirtualDebugAgent {
                 }
                 tmp.delete();
             }
-        } catch (Throwable ignored) {
+            sLastForegroundLine = line;
+            if (!sForegroundLogged) {
+                sForegroundLogged = true;
+                Log.i(TAG, "foreground registered " + pkg + " pid=" + Process.myPid());
+            }
+        } catch (Throwable t) {
+            if (!sForegroundLogged) {
+                sForegroundLogged = true;
+                Log.w(TAG, "foreground write failed: " + t);
+            }
         }
     }
 

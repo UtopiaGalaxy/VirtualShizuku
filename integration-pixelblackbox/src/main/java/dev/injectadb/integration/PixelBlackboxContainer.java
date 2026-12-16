@@ -187,6 +187,20 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     @Override
     public String resolveShellPath(String requestingPackage, String shellPath) {
         if (shellPath == null) return null;
+        // Paths handed to the UserService shell shims are already mapped to
+        // real container directories. Keep them as-is; otherwise the external
+        // root itself (/storage/emulated/0/Android/data/<host>/...) matches
+        // the /storage/emulated/0 rule and gets redirected a second time.
+        String guestRoot = virtualRootPath();
+        if (guestRoot != null && (shellPath.equals(guestRoot)
+                || shellPath.startsWith(guestRoot + "/"))) {
+            return shellPath;
+        }
+        String guestExternal = externalVirtualRootPath();
+        if (guestExternal != null && (shellPath.equals(guestExternal)
+                || shellPath.startsWith(guestExternal + "/"))) {
+            return shellPath;
+        }
         try {
             Class<?> ioCore = Class.forName("top.niunaijun.blackbox.core.IOCore");
             Object io = ioCore.getMethod("get").invoke(null);
@@ -208,6 +222,26 @@ public final class PixelBlackboxContainer implements VirtualContainer {
         try {
             Object dir = Class.forName("top.niunaijun.blackbox.core.env.BEnvironment")
                     .getMethod("getSystemDir").invoke(null);
+            return dir instanceof File ? ((File) dir).getAbsolutePath() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String virtualRootPath() {
+        try {
+            Object dir = Class.forName("top.niunaijun.blackbox.core.env.BEnvironment")
+                    .getMethod("getVirtualRoot").invoke(null);
+            return dir instanceof File ? ((File) dir).getAbsolutePath() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String externalVirtualRootPath() {
+        try {
+            Object dir = Class.forName("top.niunaijun.blackbox.core.env.BEnvironment")
+                    .getMethod("getExternalVirtualRoot").invoke(null);
             return dir instanceof File ? ((File) dir).getAbsolutePath() : null;
         } catch (Throwable ignored) {
             return null;

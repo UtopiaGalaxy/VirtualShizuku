@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <unistd.h>
 
 // Child processes started by a Shizuku UserService must speak the
 // VirtualShizuku shell, not the host shell. A UserService may pass its own
@@ -163,6 +164,48 @@ void addEnvIfMissing(std::vector<std::string> &envs, const char *key) {
     envs.push_back(k + "=" + v);
 }
 
+bool rewriteSimpleShell(const std::vector<std::string> &shellArgs,
+                        const std::string &shimDir,
+                        std::string &outProg,
+                        std::vector<std::string> &outArgs) {
+    if (shimDir.empty() || shellArgs.size() != 2 || shellArgs[0] != "-c") {
+        return false;
+    }
+    const std::string &script = shellArgs[1];
+    if (script.empty()) return false;
+    std::vector<std::string> tokens;
+    std::string current;
+    static const char *bad = "\"'\\$`;|&<>(){}[]*?~#=\n\r\t!";
+    for (size_t i = 0; i < script.size(); ++i) {
+        char c = script[i];
+        if (c == ' ' || c == '\t') {
+            if (!current.empty()) {
+                tokens.push_back(current);
+                current.clear();
+            }
+            continue;
+        }
+        if (strchr(bad, c) != nullptr) return false;
+        current.push_back(c);
+    }
+    if (!current.empty()) tokens.push_back(current);
+    if (tokens.empty() || tokens.size() > 64) return false;
+    const std::string &head = tokens[0];
+    if (head.empty() || head[0] == '-' || head[0] == '.'
+            || head.find('/') != std::string::npos) {
+        return false;
+    }
+    for (size_t i = 0; i < head.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(head[i]);
+        if (!(isalnum(c) || c == '_' || c == '-' || c == '.')) return false;
+    }
+    std::string path = shimDir + "/" + head;
+    if (access(path.c_str(), X_OK) != 0) return false;
+    outProg = path;
+    outArgs.assign(tokens.begin() + 1, tokens.end());
+    return true;
+}
+
 } // namespace
 
 HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
@@ -183,6 +226,7 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
     auto maps = buildMappings();
     std::string progStr = cstr(progRaw);
     std::vector<std::string> args = splitNul(argRaw, argc);
+    std::string shimDir = envValue("VSHIZUKU_SHIM_DIR");
     std::string progBase = basenameOf(progStr);
     bool isShell = (progBase == "sh" || progBase == "mksh" || progBase == "bash");
     if (isShell) {
@@ -204,9 +248,18 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
         for (auto &arg : args) arg = mapPaths(arg, maps);
     }
     progStr = mapPaths(progStr, maps);
+    jint outArgc = argc;
+    if (isShell) {
+        std::string fastProg;
+        std::vector<std::string> fastArgs;
+        if (rewriteSimpleShell(args, shimDir, fastProg, fastArgs)) {
+            progStr = fastProg;
+            args.swap(fastArgs);
+            outArgc = static_cast<jint>(args.size());
+        }
+    }
 
     std::vector<std::string> envs = splitNul(envRaw, envc);
-    std::string shimDir = envValue("VSHIZUKU_SHIM_DIR");
     bool hasPath = false;
     for (auto &entry : envs) {
         size_t eq = entry.find('=');
@@ -234,6 +287,7 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
     addEnvIfMissing(envs, "VSHIZUKU_VROOT");
     addEnvIfMissing(envs, "VSHIZUKU_TMP_DIR");
     addEnvIfMissing(envs, "VSHIZUKU_SDCARD_DIR");
+    addEnvIfMissing(envs, "VSHIZUKU_APK");
 
     std::string newDirStr = mapPaths(cstr(dirRaw), maps);
 
@@ -258,7 +312,7 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
                                 envBlock, envc, dir, fds, redirectErrorStream);
     }
 
-    jint result = orig_forkAndExec(env, obj, newProg, newArgBlock, argc,
+    jint result = orig_forkAndExec(env, obj, newProg, newArgBlock, outArgc,
                                    newEnvBlock, static_cast<jint>(envs.size()),
                                    newDir, fds, redirectErrorStream);
     jthrowable pending = env->ExceptionOccurred();
