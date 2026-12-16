@@ -65,10 +65,13 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
                 return null;
             }
             int pid = Integer.parseInt(parts[1]);
+            // /proc/<pid> is hidden for non-dumpable release processes even
+            // within the same app uid, so it is not a usable liveness test.
+            // Socket connect below is the authoritative check.
             boolean procExists = new File("/proc/" + pid).exists();
             VirtualDiagnostics.log("bridge agent pkg=" + parts[0] + " pid=" + pid
-                    + " procExists=" + procExists + " socket=" + parts[2]);
-            if (!procExists) return null;
+                    + " procVisible=" + procExists + " socket=" + parts[2]);
+            if (pid <= 0) return null;
             return new Agent(parts[0], pid, parts[2]);
         } catch (Throwable t) {
             VirtualDiagnostics.log("bridge currentAgent failed error=" + t);
