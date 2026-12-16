@@ -1,0 +1,683 @@
+package dev.injectadb.virtualshizuku;
+
+import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.api.VirtualContainer;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/**
+ * File and shell utility commands implemented against the virtual filesystem.
+ * Paths are always resolved through VirtualContainer.resolveShellPath(); we
+ * never run a host binary and never print the container-private path.
+ */
+final class VirtualFileCommands {
+    private static final int MAX_READ = 4 * 1024 * 1024;
+    private static final int MAX_WALK = 20000;
+
+    private final VirtualContainer container;
+
+    VirtualFileCommands(VirtualContainer container) {
+        this.container = container;
+    }
+
+    ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args) {
+        switch (cmd) {
+            case "ls": return ls(pkg, args);
+            case "cat": return cat(pkg, args);
+            case "stat": return stat(pkg, args);
+            case "mkdir": return mkdir(pkg, args);
+            case "rm": return rm(pkg, args);
+            case "rmdir": return rmdir(pkg, args);
+            case "mv": return mv(pkg, args);
+            case "cp": return cp(pkg, args);
+            case "chmod": return chmod(pkg, args);
+            case "readlink": return readlink(pkg, args);
+            case "realpath": return realpath(pkg, args);
+            case "find": return find(pkg, args);
+            case "grep": return grep(pkg, args);
+            case "head": return headTail(pkg, args, true);
+            case "tail": return headTail(pkg, args, false);
+            case "wc": return wc(pkg, args);
+            case "df": return df(pkg, args);
+            case "du": return du(pkg, args);
+            case "ps": return ps();
+            case "pidof": return pidof(pkg, args);
+            case "kill": return kill(pkg, args);
+            case "uname": return uname(args);
+            case "date": return date(args);
+            case "sleep": return sleep(args);
+            case "test": return test(pkg, args, false);
+            case "[": return test(pkg, args, true);
+            case "true": return ShellCommandHandler.ShellResult.ok("");
+            case "false": return new ShellCommandHandler.ShellResult(1, "", "");
+            case "printf": return printf(args);
+            default: return null;
+        }
+    }
+
+    private File resolve(String pkg, String path) {
+        if (path == null) return null;
+        String real = container.resolveShellPath(pkg, path);
+        if (real == null || real.isEmpty()) return null;
+        if (!container.isFileCommandAllowed(pkg, real)) return null;
+        return new File(real);
+    }
+
+    private String display(String pkg, File f) {
+        String p = container.displayShellPath(pkg, f.getAbsolutePath());
+        return p != null ? p : f.getAbsolutePath();
+    }
+
+    private ShellCommandHandler.ShellResult ls(String pkg, String[] args) {
+        boolean longFormat = false, all = false;
+        List<String> paths = new ArrayList<>();
+        for (String a : args) {
+            if (a.startsWith("-") && a.length() > 1) {
+                if (a.contains("l")) longFormat = true;
+                if (a.contains("a")) all = true;
+            } else paths.add(a);
+        }
+        if (paths.isEmpty()) paths.add(".");
+        StringBuilder out = new StringBuilder();
+        for (String p : paths) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("ls: " + p + ": path is not accessible\n");
+            if (!f.exists()) return err("ls: " + p + ": No such file or directory\n");
+            if (!f.isDirectory()) {
+                out.append(longFormat ? longLine(pkg, f, p) : p).append("\n");
+                continue;
+            }
+            if (paths.size() > 1) out.append(p).append(":\n");
+            File[] children = f.listFiles();
+            if (children == null) children = new File[0];
+            Arrays.sort(children, new Comparator<File>() {
+                @Override public int compare(File a, File b) {
+                    return a.getName().compareTo(b.getName());
+                }
+            });
+            for (File child : children) {
+                if (!all && child.getName().startsWith(".")) continue;
+                if (longFormat) out.append(longLine(pkg, child, child.getName()));
+                else out.append(child.getName()).append("\n");
+            }
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private static String longLine(String pkg, File f, String name) {
+        char type = f.isDirectory() ? 'd' : (f.isFile() ? '-' : 'l');
+        String perms = (f.canRead() ? "r" : "-") + (f.canWrite() ? "w" : "-")
+                + (f.canExecute() ? "x" : "-");
+        return type + perms + perms + perms + " " + f.length() + " " + name + "\n";
+    }
+
+    private ShellCommandHandler.ShellResult cat(String pkg, String[] args) {
+        if (args.length == 0) return err("cat: missing file\n");
+        StringBuilder out = new StringBuilder();
+        for (String p : args) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("cat: " + p + ": path is not accessible\n");
+            if (!f.isFile()) return err("cat: " + p + ": No such file\n");
+            try {
+                byte[] data = readLimited(f, MAX_READ);
+                out.append(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                return err("cat: " + p + ": " + e.getMessage() + "\n");
+            }
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult stat(String pkg, String[] args) {
+        if (args.length == 0) return err("stat: missing file\n");
+        StringBuilder out = new StringBuilder();
+        for (String p : args) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("stat: " + p + ": path is not accessible\n");
+            if (!f.exists()) return err("stat: " + p + ": No such file\n");
+            out.append("File: ").append(display(pkg, f)).append("\n");
+            out.append("Size: ").append(f.length()).append("\n");
+            out.append("Type: ").append(f.isDirectory() ? "directory" : "regular file").append("\n");
+            out.append("Modify: ").append(new Date(f.lastModified())).append("\n");
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult mkdir(String pkg, String[] args) {
+        boolean parents = false;
+        List<String> paths = new ArrayList<>();
+        for (String a : args) {
+            if (a.equals("-p")) parents = true; else paths.add(a);
+        }
+        if (paths.isEmpty()) return err("mkdir: missing directory\n");
+        for (String p : paths) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("mkdir: " + p + ": path is not accessible\n");
+            boolean ok = parents ? f.mkdirs() : f.mkdir();
+            if (!ok && !f.isDirectory()) return err("mkdir: " + p + ": cannot create directory\n");
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private ShellCommandHandler.ShellResult rm(String pkg, String[] args) {
+        boolean recursive = false, force = false;
+        List<String> paths = new ArrayList<>();
+        for (String a : args) {
+            if (a.startsWith("-")) {
+                if (a.contains("r") || a.contains("R")) recursive = true;
+                if (a.contains("f")) force = true;
+            } else paths.add(a);
+        }
+        if (paths.isEmpty()) return err("rm: missing operand\n");
+        for (String p : paths) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("rm: " + p + ": path is not accessible\n");
+            if (!f.exists()) {
+                if (!force) return err("rm: " + p + ": No such file\n");
+                continue;
+            }
+            if (f.isDirectory() && !recursive) return err("rm: " + p + ": Is a directory\n");
+            if (!deleteRecursive(f)) return err("rm: " + p + ": cannot remove\n");
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private ShellCommandHandler.ShellResult rmdir(String pkg, String[] args) {
+        if (args.length == 0) return err("rmdir: missing operand\n");
+        for (String p : args) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("rmdir: " + p + ": path is not accessible\n");
+            if (!f.isDirectory() || !f.delete()) return err("rmdir: " + p + ": cannot remove\n");
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private ShellCommandHandler.ShellResult mv(String pkg, String[] args) {
+        if (args.length < 2) return err("mv: missing operand\n");
+        File dst = resolve(pkg, args[args.length - 1]);
+        if (dst == null) return err("mv: destination is not accessible\n");
+        for (int i = 0; i < args.length - 1; i++) {
+            File src = resolve(pkg, args[i]);
+            if (src == null) return err("mv: " + args[i] + ": path is not accessible\n");
+            File target = dst.isDirectory() ? new File(dst, src.getName()) : dst;
+            if (!moveOrCopy(src, target, true)) return err("mv: cannot move " + args[i] + "\n");
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private ShellCommandHandler.ShellResult cp(String pkg, String[] args) {
+        boolean recursive = false;
+        List<String> paths = new ArrayList<>();
+        for (String a : args) {
+            if (a.equals("-r") || a.equals("-R")) recursive = true; else paths.add(a);
+        }
+        if (paths.size() < 2) return err("cp: missing operand\n");
+        File dst = resolve(pkg, paths.get(paths.size() - 1));
+        if (dst == null) return err("cp: destination is not accessible\n");
+        for (int i = 0; i < paths.size() - 1; i++) {
+            File src = resolve(pkg, paths.get(i));
+            if (src == null) return err("cp: " + paths.get(i) + ": path is not accessible\n");
+            if (src.isDirectory() && !recursive) return err("cp: " + paths.get(i) + " is a directory\n");
+            File target = dst.isDirectory() ? new File(dst, src.getName()) : dst;
+            if (!moveOrCopy(src, target, false)) return err("cp: cannot copy " + paths.get(i) + "\n");
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private ShellCommandHandler.ShellResult chmod(String pkg, String[] args) {
+        boolean recursive = false;
+        int i = 0;
+        if (args.length > 0 && args[0].equals("-R")) { recursive = true; i = 1; }
+        if (args.length - i < 2) return err("chmod: usage chmod [-R] MODE PATH\n");
+        int mode;
+        try { mode = Integer.parseInt(args[i], 8); }
+        catch (NumberFormatException e) { return err("chmod: invalid mode\n"); }
+        for (int n = i + 1; n < args.length; n++) {
+            File f = resolve(pkg, args[n]);
+            if (f == null) return err("chmod: " + args[n] + ": path is not accessible\n");
+            if (!f.exists()) return err("chmod: " + args[n] + ": No such file\n");
+            applyMode(f, mode, recursive);
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private static void applyMode(File f, int mode, boolean recursive) {
+        f.setReadable((mode & 0444) != 0, false);
+        f.setWritable((mode & 0222) != 0, false);
+        f.setExecutable((mode & 0111) != 0, false);
+        if (recursive && f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) for (File c : children) applyMode(c, mode, true);
+        }
+    }
+
+    private ShellCommandHandler.ShellResult readlink(String pkg, String[] args) {
+        if (args.length == 0) return err("readlink: missing operand\n");
+        StringBuilder out = new StringBuilder();
+        for (String p : args) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("readlink: " + p + ": path is not accessible\n");
+            if (!f.exists()) return err("readlink: " + p + ": No such file\n");
+            try { out.append(display(pkg, f.getCanonicalFile())).append("\n"); }
+            catch (IOException e) { return err("readlink: " + p + ": " + e.getMessage() + "\n"); }
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult realpath(String pkg, String[] args) {
+        if (args.length == 0) return err("realpath: missing operand\n");
+        StringBuilder out = new StringBuilder();
+        for (String p : args) {
+            File f = resolve(pkg, p);
+            if (f == null) return err("realpath: " + p + ": path is not accessible\n");
+            try { out.append(display(pkg, f.getCanonicalFile())).append("\n"); }
+            catch (IOException e) { return err("realpath: " + p + ": " + e.getMessage() + "\n"); }
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult find(String pkg, String[] args) {
+        String start = ".";
+        String name = null;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].equals("-name") && i + 1 < args.length) { name = args[++i]; continue; }
+            if (!args[i].startsWith("-")) start = args[i];
+        }
+        File root = resolve(pkg, start);
+        if (root == null) return err("find: " + start + ": path is not accessible\n");
+        if (!root.exists()) return err("find: " + start + ": No such file\n");
+        List<String> out = new ArrayList<>();
+        walk(pkg, root, start, name, out);
+        StringBuilder sb = new StringBuilder();
+        for (String s : out) sb.append(s).append("\n");
+        return ShellCommandHandler.ShellResult.ok(sb.toString());
+    }
+
+    private void walk(String pkg, File f, String displayPath, String name, List<String> out) {
+        if (out.size() >= MAX_WALK) return;
+        if (name == null || f.getName().equals(name)) out.add(displayPath);
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) for (File c : children) {
+                walk(pkg, c, displayPath.endsWith("/") ? displayPath + c.getName()
+                        : displayPath + "/" + c.getName(), name, out);
+            }
+        }
+    }
+
+    private ShellCommandHandler.ShellResult grep(String pkg, String[] args) {
+        boolean lineNo = false, ignoreCase = false, invert = false, quiet = false;
+        List<String> rest = new ArrayList<>();
+        for (String a : args) {
+            if (a.startsWith("-") && a.length() > 1) {
+                if (a.contains("n")) lineNo = true;
+                if (a.contains("i")) ignoreCase = true;
+                if (a.contains("v")) invert = true;
+                if (a.contains("q")) quiet = true;
+            } else rest.add(a);
+        }
+        if (rest.size() < 2) return err("grep: usage grep [options] PATTERN FILE...\n");
+        Pattern pattern = Pattern.compile(rest.get(0),
+                ignoreCase ? Pattern.CASE_INSENSITIVE : 0);
+        StringBuilder out = new StringBuilder();
+        boolean matched = false;
+        for (int i = 1; i < rest.size(); i++) {
+            File f = resolve(pkg, rest.get(i));
+            if (f == null) return err("grep: " + rest.get(i) + ": path is not accessible\n");
+            if (!f.isFile()) return err("grep: " + rest.get(i) + ": No such file\n");
+            try {
+                String text = new String(readLimited(f, MAX_READ),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                String[] lines = text.split("\n", -1);
+                for (int n = 0; n < lines.length; n++) {
+                    boolean m = pattern.matcher(lines[n]).find();
+                    if (m == invert) continue;
+                    matched = true;
+                    if (quiet) return ShellCommandHandler.ShellResult.ok("");
+                    if (rest.size() > 2) out.append(rest.get(i)).append(":");
+                    if (lineNo) out.append(n + 1).append(":");
+                    out.append(lines[n]).append("\n");
+                }
+            } catch (IOException e) {
+                return err("grep: " + rest.get(i) + ": " + e.getMessage() + "\n");
+            }
+        }
+        return new ShellCommandHandler.ShellResult(matched ? 0 : 1, out.toString(), "");
+    }
+
+    private ShellCommandHandler.ShellResult headTail(String pkg, String[] args, boolean head) {
+        int count = 10;
+        List<String> files = new ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].equals("-n") && i + 1 < args.length) {
+                try { count = Integer.parseInt(args[++i]); } catch (NumberFormatException ignored) {}
+            } else if (args[i].startsWith("-") && args[i].length() > 1) {
+                try { count = Integer.parseInt(args[i].substring(1)); } catch (NumberFormatException ignored) {}
+            } else files.add(args[i]);
+        }
+        if (files.isEmpty()) return err((head ? "head" : "tail") + ": missing file\n");
+        StringBuilder out = new StringBuilder();
+        for (String p : files) {
+            File f = resolve(pkg, p);
+            if (f == null) return err(": path is not accessible\n");
+            if (!f.isFile()) return err((head ? "head" : "tail") + ": " + p + ": No such file\n");
+            try {
+                String text = new String(readLimited(f, MAX_READ),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                String[] lines = text.split("\n", -1);
+                int n = lines.length;
+                if (n > 0 && lines[n - 1].isEmpty()) n--;
+                if (head) {
+                    for (int i = 0; i < Math.min(count, n); i++) out.append(lines[i]).append("\n");
+                } else {
+                    for (int i = Math.max(0, n - count); i < n; i++) out.append(lines[i]).append("\n");
+                }
+            } catch (IOException e) {
+                return err((head ? "head" : "tail") + ": " + p + ": " + e.getMessage() + "\n");
+            }
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult wc(String pkg, String[] args) {
+        boolean lines = false, words = false, bytes = false;
+        List<String> files = new ArrayList<>();
+        for (String a : args) {
+            if (a.equals("-l")) lines = true;
+            else if (a.equals("-w")) words = true;
+            else if (a.equals("-c")) bytes = true;
+            else files.add(a);
+        }
+        if (!lines && !words && !bytes) lines = words = bytes = true;
+        if (files.isEmpty()) files.add("-");
+        StringBuilder out = new StringBuilder();
+        for (String p : files) {
+            String text;
+            long byteCount;
+            if (p.equals("-")) {
+                return unsupportedLines();
+            }
+            File f = resolve(pkg, p);
+            if (f == null) return err("wc: " + p + ": path is not accessible\n");
+            if (!f.isFile()) return err("wc: " + p + ": No such file\n");
+            try {
+                byte[] data = readLimited(f, MAX_READ);
+                byteCount = data.length;
+                text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                return err("wc: " + p + ": " + e.getMessage() + "\n");
+            }
+            long lineCount = text.isEmpty() ? 0 : text.split("\n", -1).length - (text.endsWith("\n") ? 1 : 0);
+            long wordCount = text.trim().isEmpty() ? 0 : text.trim().split("\\s+").length;
+            if (lines) out.append(lineCount).append(" ");
+            if (words) out.append(wordCount).append(" ");
+            if (bytes) out.append(byteCount).append(" ");
+            out.append(p).append("\n");
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult df(String pkg, String[] args) {
+        String path = args.length > 0 ? args[0] : ".";
+        File f = resolve(pkg, path);
+        if (f == null) return err("df: path is not accessible\n");
+        long total = f.getTotalSpace(), free = f.getFreeSpace(), usable = f.getUsableSpace();
+        return ShellCommandHandler.ShellResult.ok(
+                "Filesystem      1K-blocks     Used  Available Use% Mounted on\n"
+                + "virtual           " + (total / 1024) + " " + ((total - free) / 1024)
+                + " " + (usable / 1024) + " 0% " + display(pkg, f) + "\n");
+    }
+
+    private ShellCommandHandler.ShellResult du(String pkg, String[] args) {
+        String path = args.length > 0 ? args[0] : ".";
+        File f = resolve(pkg, path);
+        if (f == null) return err("du: path is not accessible\n");
+        if (!f.exists()) return err("du: " + path + ": No such file\n");
+        return ShellCommandHandler.ShellResult.ok(duSize(f) + "\t" + display(pkg, f) + "\n");
+    }
+
+    private static long duSize(File f) {
+        if (f.isFile()) return f.length();
+        long total = 0;
+        File[] children = f.listFiles();
+        if (children != null) for (File c : children) total += duSize(c);
+        return total;
+    }
+
+    private ShellCommandHandler.ShellResult ps() {
+        List<String> procs = container.runningProcesses();
+        StringBuilder out = new StringBuilder("USER           PID  PPID     VSIZE  RSS     WCHAN    PC         NAME\n");
+        for (String line : procs) {
+            String[] p = line.split(" ");
+            if (p.length >= 3) out.append("u0_a").append(p.length > 1 ? p[1] : "0")
+                    .append(" ").append(p[0]).append(" 0 0 0 0 0 ").append(p[2]).append("\n");
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult pidof(String pkg, String[] args) {
+        if (args.length == 0) return err("pidof: missing name\n");
+        StringBuilder out = new StringBuilder();
+        for (String line : container.runningProcesses()) {
+            String[] p = line.split(" ");
+            if (p.length >= 3 && p[2].equals(args[0])) out.append(p[0]).append(" ");
+        }
+        if (out.length() == 0) return new ShellCommandHandler.ShellResult(1, "", "");
+        out.setLength(out.length() - 1);
+        return ShellCommandHandler.ShellResult.ok(out.toString() + "\n");
+    }
+
+    private ShellCommandHandler.ShellResult kill(String pkg, String[] args) {
+        List<String> pids = new ArrayList<>();
+        for (String a : args) if (!a.startsWith("-")) pids.add(a);
+        if (pids.isEmpty()) return err("kill: missing pid\n");
+        for (String pid : pids) {
+            String procName = null;
+            for (String line : container.runningProcesses()) {
+                String[] p = line.split(" ");
+                if (p.length >= 3 && p[0].equals(pid)) { procName = p[2]; break; }
+            }
+            if (procName == null) return err("kill: " + pid + ": no such virtual process\n");
+            String base = procName;
+            int colon = base.indexOf(':');
+            if (colon > 0) base = base.substring(0, colon);
+            container.forceStop(pkg, base);
+        }
+        return ShellCommandHandler.ShellResult.ok("");
+    }
+
+    private ShellCommandHandler.ShellResult uname(String[] args) {
+        if (args.length > 0 && args[0].contains("a")) {
+            return ShellCommandHandler.ShellResult.ok(
+                    "Linux localhost 4.14.0 #1 SMP PREEMPT virtual-container\n");
+        }
+        return ShellCommandHandler.ShellResult.ok("Linux\n");
+    }
+
+    private ShellCommandHandler.ShellResult date(String[] args) {
+        String fmt = "EEE MMM dd HH:mm:ss zzz yyyy";
+        if (args.length > 1 && args[0].equals("+")) fmt = args[1];
+        else if (args.length > 0 && args[0].startsWith("+")) fmt = args[0].substring(1);
+        return ShellCommandHandler.ShellResult.ok(
+                new SimpleDateFormat(fmt, Locale.US).format(new Date()) + "\n");
+    }
+
+    private ShellCommandHandler.ShellResult sleep(String[] args) {
+        if (args.length == 0) return err("sleep: missing operand\n");
+        try {
+            double seconds = Double.parseDouble(args[0]);
+            long ms = Math.max(0, Math.min(60000L, (long) (seconds * 1000)));
+            Thread.sleep(ms);
+            return ShellCommandHandler.ShellResult.ok("");
+        } catch (NumberFormatException e) {
+            return err("sleep: invalid time\n");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return err("sleep: interrupted\n");
+        }
+    }
+
+    private ShellCommandHandler.ShellResult test(String pkg, String[] args, boolean bracket) {
+        List<String> a = new ArrayList<>(Arrays.asList(args));
+        if (bracket) {
+            if (a.isEmpty() || !a.get(a.size() - 1).equals("]"))
+                return err("[: missing ]\n");
+            a.remove(a.size() - 1);
+        }
+        if (a.isEmpty()) return new ShellCommandHandler.ShellResult(1, "", "");
+        if (a.size() == 1) {
+            return new ShellCommandHandler.ShellResult(a.get(0).isEmpty() ? 1 : 0, "", "");
+        }
+        if (a.size() == 2) {
+            String op = a.get(0), value = a.get(1);
+            switch (op) {
+                case "-n": return result(!value.isEmpty());
+                case "-z": return result(value.isEmpty());
+                case "-e": case "-a": return result(statFlag(pkg, value, 0));
+                case "-f": return result(statFlag(pkg, value, 1));
+                case "-d": return result(statFlag(pkg, value, 2));
+                case "-s": return result(statFlag(pkg, value, 3));
+                case "-r": return result(statFlag(pkg, value, 4));
+                case "-w": return result(statFlag(pkg, value, 5));
+                case "-x": return result(statFlag(pkg, value, 6));
+                default: return result(false);
+            }
+        }
+        if (a.size() >= 3) {
+            String x = a.get(0), op = a.get(1), y = a.get(2);
+            switch (op) {
+                case "=": return result(x.equals(y));
+                case "!=": return result(!x.equals(y));
+                case "-eq": case "-ne": case "-lt": case "-le": case "-gt": case "-ge":
+                    try {
+                        long l = Long.parseLong(x), r = Long.parseLong(y);
+                        switch (op) {
+                            case "-eq": return result(l == r);
+                            case "-ne": return result(l != r);
+                            case "-lt": return result(l < r);
+                            case "-le": return result(l <= r);
+                            case "-gt": return result(l > r);
+                            default: return result(l >= r);
+                        }
+                    } catch (NumberFormatException e) { return result(false); }
+                default: return result(false);
+            }
+        }
+        return result(false);
+    }
+
+    private boolean statFlag(String pkg, String path, int which) {
+        File f = resolve(pkg, path);
+        if (f == null) return false;
+        switch (which) {
+            case 0: return f.exists();
+            case 1: return f.isFile();
+            case 2: return f.isDirectory();
+            case 3: return f.exists() && f.length() > 0;
+            case 4: return f.canRead();
+            case 5: return f.canWrite();
+            default: return f.canExecute();
+        }
+    }
+
+    private static ShellCommandHandler.ShellResult result(boolean b) {
+        return new ShellCommandHandler.ShellResult(b ? 0 : 1, "", "");
+    }
+
+    private ShellCommandHandler.ShellResult printf(String[] args) {
+        if (args.length == 0) return ShellCommandHandler.ShellResult.ok("");
+        String fmt = args[0].replace("\\n", "\n").replace("\\t", "\t").replace("\\r", "\r");
+        StringBuilder out = new StringBuilder();
+        int argi = 1;
+        for (int i = 0; i < fmt.length(); i++) {
+            char c = fmt.charAt(i);
+            if (c == '%' && i + 1 < fmt.length()) {
+                char n = fmt.charAt(++i);
+                if (n == '%') out.append('%');
+                else {
+                    String value = argi < args.length ? args[argi++] : "";
+                    if (n == 'd') {
+                        try { out.append(Long.parseLong(value)); } catch (NumberFormatException e) { out.append(0); }
+                    } else out.append(value);
+                }
+            } else out.append(c);
+        }
+        return ShellCommandHandler.ShellResult.ok(out.toString());
+    }
+
+    private static boolean deleteRecursive(File f) {
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) for (File c : children) if (!deleteRecursive(c)) return false;
+        }
+        return f.delete();
+    }
+
+    private static boolean moveOrCopy(File src, File dst, boolean move) {
+        try {
+            if (src.isDirectory()) {
+                if (!dst.exists() && !dst.mkdirs()) return false;
+                File[] children = src.listFiles();
+                if (children != null) for (File c : children) {
+                    if (!moveOrCopy(c, new File(dst, c.getName()), move)) return false;
+                }
+                return move ? deleteRecursive(src) : true;
+            }
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            if (move) {
+                if (dst.exists()) dst.delete();
+                if (src.renameTo(dst)) return true;
+            }
+            try (FileInputStream in = new FileInputStream(src);
+                 FileOutputStream out = new FileOutputStream(dst)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            if (move) src.delete();
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static byte[] readLimited(File f, int max) throws IOException {
+        try (FileInputStream in = new FileInputStream(f);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                if (total + n > max) {
+                    out.write(buf, 0, max - total);
+                    break;
+                }
+                out.write(buf, 0, n);
+                total += n;
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static ShellCommandHandler.ShellResult err(String s) {
+        return ShellCommandHandler.ShellResult.error(s);
+    }
+
+    private static ShellCommandHandler.ShellResult unsupportedLines() {
+        return ShellCommandHandler.ShellResult.error("wc: stdin is not supported\n");
+    }
+}

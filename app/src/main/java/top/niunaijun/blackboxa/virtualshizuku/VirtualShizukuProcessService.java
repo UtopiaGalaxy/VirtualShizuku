@@ -28,7 +28,9 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
 import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
+import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
 
 /**
  * Option 5 architecture: UserService code runs in a dedicated
@@ -114,7 +116,9 @@ public class VirtualShizukuProcessService extends Service {
                 Log.i("VirtualShizukuAudit", pkg + " " + cap + " " + d + " " + detail);
             }
         };
-        shell = new VirtualShell(new PixelBlackboxContainer(BlackBoxCore.get(), 0), policy, null);
+        AgentCapabilities agent = new AgentCapabilities(
+                new RemoteDebugDeviceBridge(), policy, null);
+        shell = new VirtualShell(new PixelBlackboxContainer(BlackBoxCore.get(), 0), policy, agent);
         installShims();
         startSocketServer();
         Log.i(TAG, "dedicated VirtualShizuku process ready, pid=" + android.os.Process.myPid());
@@ -126,9 +130,17 @@ public class VirtualShizukuProcessService extends Service {
             File dir = new File(getFilesDir(), "vshizuku-bin");
             dir.mkdirs();
             String apk = getApplicationInfo().sourceDir;
-            String[] commands = {"dumpsys", "pm", "am", "cmd", "dpm", "settings", "appops",
-                    "input", "screencap", "uiautomator", "getprop", "setprop",
-                    "service", "wm", "svc", "id", "whoami", "echo"};
+            String[] commands = {
+                    "dumpsys", "pm", "am", "cmd", "dpm", "settings", "appops",
+                    "input", "screencap", "uiautomator", "screenrecord",
+                    "getprop", "setprop", "service", "wm", "svc",
+                    "id", "whoami", "echo",
+                    "logcat", "content", "device_config", "locksettings", "ime",
+                    "ls", "cat", "stat", "mkdir", "rm", "rmdir", "mv", "cp",
+                    "chmod", "readlink", "realpath", "find", "grep", "head",
+                    "tail", "wc", "df", "du", "ps", "pidof", "kill", "uname",
+                    "date", "sleep", "test", "[", "true", "false", "printf"
+            };
             for (String cmd : commands) {
                 File shim = new File(dir, cmd);
                 try (FileWriter w = new FileWriter(shim)) {

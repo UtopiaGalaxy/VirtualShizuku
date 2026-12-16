@@ -37,3 +37,27 @@ build environment and a device.
 - Step 8 Agent: `AgentCapabilities` policy gate in front of an injected
   DeviceBridge (tap/swipe/key/text/screenshot/UI tree with bounds checks
   and redaction hooks), wired as the Virtual Shell device sink.
+
+
+## Stage 3 debug update
+
+- Virtual app processes now start an injected `VirtualDebugAgent` in
+  `Application` lifecycle, exposing its own view hierarchy, PNG screenshots
+  and touch/key/text dispatch over a length-prefixed local socket.
+- `:vshizuku` wires a `RemoteDebugDeviceBridge` into `AgentCapabilities`, so
+  `input`, `screencap` and `uiautomator dump` operate on the foreground virtual
+  app instead of real system binaries. `screencap` and `uiautomator dump`
+  also write files through `VirtualContainer.resolveShellPath`.
+- Foreground package is tracked by the agent registration feed and used by
+  `topPackage()` / `dumpsys activity` and debug target selection.
+- `android.util.Log.println_native` is hooked at the JNI layer; virtual app
+  logs go to `<container system dir>/debug_logs/<package>.log` and are served
+  by the `logcat` shim without host `READ_LOGS`.
+- Added shims/handlers for file utilities (`ls`, `cat`, `stat`, `mkdir`, `rm`,
+  `rmdir`, `mv`, `cp`, `chmod`, `readlink`, `realpath`, `find`, `grep`, `head`,
+  `tail`, `wc`, `df`, `du`, `ps`, `pidof`, `kill`, `uname`, `date`, `sleep`,
+  `test`, `[`, `true`, `false`, `printf`) and debug/system commands
+  (`logcat`, `content`, `device_config`, `locksettings`, `ime`, `screenrecord`,
+  `cmd notification/jobscheduler/deviceidle/shortcut/statusbar/wifi/connectivity`).
+  Implemented commands run against container state; unsupported or privacy-
+  sensitive ones return an explicit error instead of invoking host binaries.

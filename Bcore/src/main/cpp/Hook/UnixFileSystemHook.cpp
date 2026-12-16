@@ -94,6 +94,20 @@ HOOK_JNI(void, nioRename0, JNIEnv *env, jclass clazz, jlong src, jlong dst) {
     if (rd != d) free((void *) rd);
 }
 
+static jclass gDebugLogClass = nullptr;
+static jmethodID gDebugLogAppend = nullptr;
+
+HOOK_JNI(jint, logPrintlnNative, JNIEnv *env, jclass clazz, jint buf, jint priority,
+         jstring tag, jstring msg) {
+    jint result = orig_logPrintlnNative(env, clazz, buf, priority, tag, msg);
+    if (gDebugLogClass != nullptr && gDebugLogAppend != nullptr &&
+        (tag != nullptr || msg != nullptr)) {
+        env->CallStaticVoidMethod(gDebugLogClass, gDebugLogAppend, buf, priority, tag, msg);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    return result;
+}
+
 void UnixFileSystemHook::init(JNIEnv *env) {
     const char *className = "java/io/UnixFileSystem";
     
@@ -188,6 +202,28 @@ void UnixFileSystemHook::init(JNIEnv *env) {
                             (void **) (&orig_nioRename0), true);
     } catch (...) {
         ALOGD("UnixFileSystemHook: Failed to hook UnixNativeDispatcher.rename0, continuing without it");
+    }
+
+    try {
+        jclass debugLog = env->FindClass("top/niunaijun/blackbox/utils/VirtualDebugLog");
+        if (debugLog != nullptr) {
+            gDebugLogClass = (jclass) env->NewGlobalRef(debugLog);
+            gDebugLogAppend = env->GetStaticMethodID(gDebugLogClass, "append",
+                    "(IILjava/lang/String;Ljava/lang/String;)V");
+        } else {
+            env->ExceptionClear();
+        }
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to resolve VirtualDebugLog");
+    }
+
+    try {
+        JniHook::HookJniFun(env, "android/util/Log", "println_native",
+                            "(IILjava/lang/String;Ljava/lang/String;)I",
+                            (void *) new_logPrintlnNative,
+                            (void **) (&orig_logPrintlnNative), true);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook Log.println_native, continuing without it");
     }
 
     // On Android 6+, File.canRead/canWrite/canExecute, length(), delete() and

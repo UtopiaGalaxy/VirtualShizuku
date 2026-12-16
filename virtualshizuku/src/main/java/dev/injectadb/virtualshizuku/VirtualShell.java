@@ -24,6 +24,18 @@ public final class VirtualShell {
         ShellCommandHandler.ShellResult input(String[] args);
         ShellCommandHandler.ShellResult screencap(String[] args);
         ShellCommandHandler.ShellResult uiDump(String[] args);
+
+        default ShellCommandHandler.ShellResult input(String requestingPackage, String[] args) {
+            return input(args);
+        }
+        default ShellCommandHandler.ShellResult screencap(String requestingPackage, String[] args) {
+            return screencap(args);
+        }
+        default ShellCommandHandler.ShellResult uiDump(String requestingPackage, String[] args) {
+            return uiDump(args);
+        }
+        /** Raw PNG bytes for the current foreground window, or null. */
+        default byte[] captureScreenshot(String requestingPackage) { return null; }
     }
 
     private final VirtualContainer container;
@@ -31,11 +43,15 @@ public final class VirtualShell {
     private final DeviceSink device;
     private final Map<String, String> settings = new HashMap<>();
     private final Map<String, String> properties = new HashMap<>();
+    private final Map<String, String> deviceConfig = new HashMap<>();
+    private final VirtualFileCommands files;
+    private boolean lockscreenDisabled;
 
     public VirtualShell(VirtualContainer container, PolicyEngine policy, DeviceSink device) {
         this.container = container;
         this.policy = policy;
         this.device = device;
+        this.files = new VirtualFileCommands(container);
     }
 
     public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine) {
@@ -87,12 +103,18 @@ public final class VirtualShell {
             case "setprop":
                 if (args.length >= 2) properties.put(args[0], args[1]);
                 return ok("");
-            case "input": return device != null ? device.input(args) : unsupported(cmd);
-            case "screencap": return device != null ? device.screencap(args) : unsupported(cmd);
-            case "uiautomator": return device != null ? device.uiDump(args) : unsupported(cmd);
+            case "input": return device != null ? device.input(pkg, args) : unsupported(cmd);
+            case "screencap": return screencap(pkg, args);
+            case "uiautomator": return uiDump(pkg, args);
             case "dumpsys": return dumpsys(pkg, args);
             case "appops": return appops(pkg, args);
             case "dpm": return dpm(pkg, args);
+            case "logcat": return logcat(pkg, args);
+            case "content": return content(pkg, args);
+            case "device_config": return deviceConfig(args);
+            case "locksettings": return lockSettings(args);
+            case "ime": return ime(args);
+            case "screenrecord": return unsupported("screenrecord");
             case "wm": return ok(args.length > 0 && args[0].equals("size")
                     ? "Physical size: 1080x2400\n" : "");
             case "svc": return unsupported("svc " + dev.injectadb.api.Compat.join(" ", args));
@@ -103,7 +125,11 @@ public final class VirtualShell {
                           + "2\tappops: [com.android.internal.app.IAppOpsService]\n"
                           + "3\twindow: [android.view.IWindowManager]\n"
                           + "4\tclipboard: [android.content.IClipboard]\n" : "");
-            default: return unsupported(cmd);
+            default: {
+                ShellCommandHandler.ShellResult fileResult = files.run(pkg, cmd, args);
+                if (fileResult != null) return fileResult;
+                return unsupported(cmd);
+            }
         }
     }
 
@@ -146,6 +172,203 @@ public final class VirtualShell {
         }
     }
 
+    private ShellCommandHandler.ShellResult uiDump(String pkg, String[] args) {
+        if (device == null) return unsupported("uiautomator");
+        ShellCommandHandler.ShellResult result = device.uiDump(pkg, args);
+        if (result.exitCode == 0 && args.length >= 2 && args[0].equals("dump")
+                && !args[1].startsWith("-")) {
+            String path = args[1];
+            String real = container.resolveShellPath(pkg, path);
+            if (real == null) return error("uiautomator: path is not accessible\n");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(real)) {
+                out.write(result.stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                return error("uiautomator: " + e.getMessage() + "\n");
+            }
+            return ok("UI hierchary dumped to: " + path + "\n");
+        }
+        return result;
+    }
+
+    private ShellCommandHandler.ShellResult screencap(String pkg, String[] args) {
+        if (device == null) return unsupported("screencap");
+        byte[] png = device.captureScreenshot(pkg);
+        if (png == null) return device.screencap(pkg, args);
+        String path = null;
+        for (String a : args) {
+            if (a.equals("-p") || a.equals("-d")) continue;
+            if (!a.startsWith("-")) path = a;
+        }
+        if (path != null && !path.equals("-")) {
+            String real = container.resolveShellPath(pkg, path);
+            if (real == null) return error("screencap: path is not accessible\n");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(real)) {
+                out.write(png);
+            } catch (java.io.IOException e) {
+                return error("screencap: " + e.getMessage() + "\n");
+            }
+        }
+        return ok("screencap: " + png.length + " bytes\n");
+    }
+
+    private ShellCommandHandler.ShellResult logcat(String pkg, String[] args) {
+        int tail = 0;
+        boolean clear = false;
+        java.util.Set<String> tags = new java.util.HashSet<>();
+        String pidFilter = null;
+        String target = null;
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a.equals("-c")) { clear = true; continue; }
+            if (a.equals("-t") && i + 1 < args.length) {
+                try { tail = Integer.parseInt(args[++i]); } catch (NumberFormatException ignored) {}
+                continue;
+            }
+            if (a.equals("-s") && i + 1 < args.length) {
+                tags.add(args[++i]); continue;
+            }
+            if (a.equals("--pid") && i + 1 < args.length) { pidFilter = args[++i]; continue; }
+            if (a.startsWith("--pid=")) { pidFilter = a.substring("--pid=".length()); continue; }
+            if (a.equals("--package") && i + 1 < args.length) { target = args[++i]; continue; }
+            if (a.equals("-v") && i + 1 < args.length) { i++; continue; }
+        }
+        if (target == null) target = container.foregroundPackage();
+        if (target == null) target = pkg;
+        if (clear) {
+            return container.clearVirtualLogs(pkg, target) ? ok("") : error("logcat: cannot clear logs\n");
+        }
+        java.util.List<String> lines = container.readVirtualLogs(pkg, target, tail > 0 ? tail : 2000);
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) {
+            if (pidFilter != null) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length < 3 || !parts[2].equals(pidFilter)) continue;
+            }
+            if (!tags.isEmpty()) {
+                boolean match = false;
+                for (String t : tags) if (line.contains("/" + t + ":")) { match = true; break; }
+                if (!match) continue;
+            }
+            out.append(line);
+            if (!line.endsWith("\n")) out.append("\n");
+        }
+        return ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult content(String pkg, String[] args) {
+        if (args.length == 0) return error("content: no subcommand\n");
+        String sub = args[0];
+        String uri = valueAfter(args, "--uri");
+        if (uri == null || !uri.startsWith("content://settings/")) {
+            return unsupported("content " + sub + " (only settings URIs)");
+        }
+        String ns = uri.substring("content://settings/".length());
+        if (ns.contains("/")) ns = ns.substring(0, ns.indexOf('/'));
+        if (!ns.equals("system") && !ns.equals("secure") && !ns.equals("global")) {
+            return unsupported("content URI " + uri);
+        }
+        String where = valueAfter(args, "--where");
+        String name = null;
+        if (where != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("name\\s*=\\s*['\"]([^'\"]+)['\"]").matcher(where);
+            if (m.find()) name = m.group(1);
+        }
+        if (sub.equals("query")) {
+            StringBuilder out = new StringBuilder();
+            int row = 0;
+            if (name != null) {
+                String v = dev.injectadb.api.Compat.getOrDefault(settings, ns + "/" + name, null);
+                if (v != null) out.append("Row: ").append(row++).append(" name=").append(name)
+                        .append(", value=").append(v).append("\n");
+            } else {
+                String prefix = ns + "/";
+                for (java.util.Map.Entry<String, String> e : settings.entrySet()) {
+                    if (!e.getKey().startsWith(prefix)) continue;
+                    out.append("Row: ").append(row++).append(" name=")
+                            .append(e.getKey().substring(prefix.length())).append(", value=")
+                            .append(e.getValue()).append("\n");
+                }
+            }
+            return ok(out.toString());
+        }
+        String bindName = valueAfter(args, "--bind");
+        if (sub.equals("insert") || sub.equals("update")) {
+            if (bindName == null) return error("content " + sub + ": missing --bind name\n");
+            String key = null, value = null;
+            for (int i = 0; i < args.length; i++) {
+                if (!args[i].equals("--bind") || i + 1 >= args.length) continue;
+                String spec = args[++i];
+                String[] parts = spec.split(":", 3);
+                if (parts.length >= 3 && parts[0].equals("name")) key = parts[2];
+                if (parts.length >= 3 && parts[0].equals("value")) value = parts[2];
+            }
+            if (key == null || value == null) return error("content " + sub + ": missing name/value\n");
+            settings.put(ns + "/" + key, value);
+            return ok("Inserted 1 row\n");
+        }
+        if (sub.equals("delete")) {
+            if (name != null) settings.remove(ns + "/" + name);
+            else {
+                String prefix = ns + "/";
+                java.util.Iterator<String> it = settings.keySet().iterator();
+                while (it.hasNext()) if (it.next().startsWith(prefix)) it.remove();
+            }
+            return ok("Deleted 1 row\n");
+        }
+        return unsupported("content " + sub);
+    }
+
+    private ShellCommandHandler.ShellResult deviceConfig(String[] args) {
+        if (args.length == 0) return error("device_config: no subcommand\n");
+        String sub = args[0];
+        if (args.length < 2) return error("device_config: missing namespace\n");
+        String ns = args[1];
+        if (args.length >= 3) {
+            String key = ns + "/" + args[2];
+            if (sub.equals("get")) {
+                return ok(dev.injectadb.api.Compat.getOrDefault(deviceConfig, key,
+                        args.length > 3 ? args[3] : "null") + "\n");
+            }
+            if (sub.equals("put")) {
+                if (args.length < 4) return error("device_config put: missing value\n");
+                deviceConfig.put(key, args[3]);
+                return ok("");
+            }
+            if (sub.equals("delete")) { deviceConfig.remove(key); return ok(""); }
+        }
+        if (sub.equals("list")) {
+            String prefix = ns + "/";
+            StringBuilder out = new StringBuilder();
+            for (java.util.Map.Entry<String, String> e : deviceConfig.entrySet()) {
+                if (e.getKey().startsWith(prefix)) {
+                    out.append(e.getKey().substring(prefix.length())).append("=")
+                            .append(e.getValue()).append("\n");
+                }
+            }
+            return ok(out.toString());
+        }
+        return unsupported("device_config " + sub);
+    }
+
+    private ShellCommandHandler.ShellResult lockSettings(String[] args) {
+        if (args.length == 0) return error("locksettings: no subcommand\n");
+        if (args[0].equals("get-disabled")) {
+            return ok((lockscreenDisabled ? "true" : "false") + "\n");
+        }
+        if (args[0].equals("set-disabled")) {
+            if (args.length < 2) return error("locksettings set-disabled: missing value\n");
+            lockscreenDisabled = Boolean.parseBoolean(args[1]);
+            return ok("");
+        }
+        return unsupported("locksettings " + args[0]);
+    }
+
+    private ShellCommandHandler.ShellResult ime(String[] args) {
+        if (args.length > 0 && args[0].equals("list")) return ok("");
+        return unsupported("ime " + dev.injectadb.api.Compat.join(" ", args));
+    }
+
     private static String componentOwnerPackage(String component) {
         if (component == null) return null;
         int slash = component.indexOf('/');
@@ -176,7 +399,22 @@ public final class VirtualShell {
             case "input": return Capability.INPUT_INJECTION;
             case "screencap": return Capability.SCREENSHOT;
             case "uiautomator": return Capability.UI_TREE;
+            case "screenrecord": return Capability.SCREENSHOT;
             case "settings": return Capability.SETTINGS_WRITE;
+            case "logcat": return Capability.LOG_READ;
+            case "content":
+                if (args.length > 0 && !args[0].equals("query"))
+                    return Capability.SETTINGS_WRITE;
+                return Capability.SHELL_COMMANDS;
+            case "device_config":
+                if (args.length > 0 && (args[0].equals("put") || args[0].equals("delete")))
+                    return Capability.SETTINGS_WRITE;
+                return Capability.SHELL_COMMANDS;
+            case "locksettings": return Capability.SETTINGS_WRITE;
+            case "ls": case "cat": case "stat": case "mkdir": case "rm": case "rmdir":
+            case "mv": case "cp": case "chmod": case "readlink": case "realpath":
+            case "find": case "grep": case "head": case "tail": case "wc": case "df":
+            case "du": return Capability.FILE_ACCESS;
             default: return Capability.SHELL_COMMANDS;
         }
     }

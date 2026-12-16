@@ -178,9 +178,10 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public String topPackage() {
-        // Needs a real-time foreground feed from ActivityStack; tracked as
-        // an integration TODO in docs/INTEGRATION_PIXELBLACKBOX.md.
-        return null;
+        // The injected debug agent updates the foreground registration when
+        // a virtual Activity resumes. Until an ActivityStack extraction is
+        // available this is the authoritative live feed for the broker.
+        return foregroundPackage();
     }
 
     @Override
@@ -191,9 +192,220 @@ public final class PixelBlackboxContainer implements VirtualContainer {
             Object io = ioCore.getMethod("get").invoke(null);
             Object redirected = ioCore.getMethod("redirectPath", String.class)
                     .invoke(io, shellPath);
-            return redirected instanceof String ? (String) redirected : shellPath;
+            if (redirected instanceof String && !redirected.equals(shellPath)) {
+                return (String) redirected;
+            }
         } catch (Throwable ignored) {
-            return shellPath;
+        }
+        // The broker process has no per-virtual-app IOCore rules (those are
+        // installed in the target app process). Map the requesting app's
+        // standard roots explicitly so file commands never touch host paths.
+        String mapped = mapVirtualPath(requestingPackage, shellPath);
+        return mapped != null ? mapped : shellPath;
+    }
+
+    private static String systemDirPath() {
+        try {
+            Object dir = Class.forName("top.niunaijun.blackbox.core.env.BEnvironment")
+                    .getMethod("getSystemDir").invoke(null);
+            return dir instanceof File ? ((File) dir).getAbsolutePath() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String packageDataDir(String packageName) {
+        try {
+            Object core = Class.forName("top.niunaijun.blackbox.BlackBoxCore")
+                    .getMethod("get").invoke(null);
+            Object pm = core.getClass().getMethod("getBPackageManager").invoke(core);
+            Object info = pm.getClass().getMethod("getApplicationInfo",
+                    String.class, int.class, int.class).invoke(pm, packageName, 0, 0);
+            Object dataDir = field(info, "dataDir");
+            return dataDir instanceof String ? (String) dataDir : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String externalDir() {
+        try {
+            Object core = Class.forName("top.niunaijun.blackbox.BlackBoxCore")
+                    .getMethod("get").invoke(null);
+            int userId = ((Number) core.getClass().getMethod("getUserId")
+                    .invoke(core)).intValue();
+            Object dir = Class.forName("top.niunaijun.blackbox.core.env.BEnvironment")
+                    .getMethod("getExternalUserDir", int.class).invoke(null, userId);
+            return dir instanceof File ? ((File) dir).getAbsolutePath() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String mapVirtualPath(String pkg, String path) {
+        if (path == null) return null;
+        String trunk = path.startsWith("/data/data/") ? "/data/data/"
+                : path.startsWith("/data/user/0/") ? "/data/user/0/" : null;
+        if (trunk != null) {
+            String rest = path.substring(trunk.length());
+            int slash = rest.indexOf('/');
+            String owner = slash >= 0 ? rest.substring(0, slash) : rest;
+            String suffix = slash >= 0 ? rest.substring(slash) : "";
+            String targetPkg = owner;
+            String dataDir = packageDataDir(targetPkg);
+            if (dataDir != null) return dataDir + suffix;
+        }
+        String suffix = null;
+        if (path.equals("/data/local/tmp") || path.startsWith("/data/local/tmp/")) {
+            String sys = systemDirPath();
+            if (sys != null) {
+                return sys + "/debug_tmp" + path.substring("/data/local/tmp".length());
+            }
+        }
+        if (path.equals("/sdcard") || path.startsWith("/sdcard/")) suffix = path.substring("/sdcard".length());
+        else if (path.equals("/mnt/sdcard") || path.startsWith("/mnt/sdcard/")) suffix = path.substring("/mnt/sdcard".length());
+        else if (path.equals("/storage/emulated/0") || path.startsWith("/storage/emulated/0/")) suffix = path.substring("/storage/emulated/0".length());
+        else if (path.equals("/storage/self/primary") || path.startsWith("/storage/self/primary/")) suffix = path.substring("/storage/self/primary".length());
+        if (suffix != null) {
+            String ext = externalDir();
+            if (ext != null) return ext + suffix;
+        }
+        return null;
+    }
+
+    @Override
+    public String displayShellPath(String requestingPackage, String containerPath) {
+        if (containerPath == null) return null;
+        int marker = containerPath.indexOf("/blackbox/data/user/");
+        if (marker >= 0) {
+            return "/data/user/" + containerPath.substring(
+                    marker + "/blackbox/data/user/".length());
+        }
+        String dataDir = packageDataDir(requestingPackage);
+        if (dataDir != null && (containerPath.equals(dataDir)
+                || containerPath.startsWith(dataDir + "/"))) {
+            return "/data/user/0/" + requestingPackage + containerPath.substring(dataDir.length());
+        }
+        String ext = externalDir();
+        if (ext != null && (containerPath.equals(ext) || containerPath.startsWith(ext + "/"))) {
+            return "/sdcard" + containerPath.substring(ext.length());
+        }
+        String sys = systemDirPath();
+        if (sys != null) {
+            String tmp = sys + "/debug_tmp";
+            if (containerPath.equals(tmp) || containerPath.startsWith(tmp + "/")) {
+                return "/data/local/tmp" + containerPath.substring(tmp.length());
+            }
+        }
+        return containerPath;
+    }
+
+    @Override
+    public boolean isFileCommandAllowed(String requestingPackage, String containerPath) {
+        if (containerPath == null) return false;
+        try {
+            Object core = Class.forName("top.niunaijun.blackbox.BlackBoxCore")
+                    .getMethod("get").invoke(null);
+            Class<?> env = Class.forName("top.niunaijun.blackbox.core.env.BEnvironment");
+            Object virtualRootObj = env.getMethod("getVirtualRoot").invoke(null);
+            Object externalRootObj = env.getMethod("getExternalVirtualRoot").invoke(null);
+            String virtualRoot = virtualRootObj instanceof File
+                    ? ((File) virtualRootObj).getAbsolutePath() : null;
+            String externalRoot = externalRootObj instanceof File
+                    ? ((File) externalRootObj).getAbsolutePath() : null;
+            if (virtualRoot != null && (containerPath.equals(virtualRoot)
+                    || containerPath.startsWith(virtualRoot + "/"))) return true;
+            if (externalRoot != null && (containerPath.equals(externalRoot)
+                    || containerPath.startsWith(externalRoot + "/"))) return true;
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    public String foregroundPackage() {
+        try {
+            File dir = new File(systemDirPath(), "vshizuku-debug");
+            File file = new File(dir, "foreground");
+            if (!file.isFile()) return null;
+            String[] parts = readSmall(file).trim().split("\\s+");
+            if (parts.length < 2) return null;
+            int pid = Integer.parseInt(parts[1]);
+            if (!new File("/proc/" + pid).exists()) return null;
+            return parts[0];
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Override
+    public List<String> readVirtualLogs(String requestingPackage, String targetPackage,
+                                        int maxLines) {
+        List<String> out = new ArrayList<>();
+        if (targetPackage == null || targetPackage.isEmpty()) targetPackage = requestingPackage;
+        String systemDir = systemDirPath();
+        if (systemDir == null || targetPackage == null) return out;
+        File dir = new File(systemDir, "debug_logs");
+        List<File> files = new ArrayList<>();
+        File old = new File(dir, targetPackage + ".log.1");
+        File cur = new File(dir, targetPackage + ".log");
+        if (old.isFile()) files.add(old);
+        if (cur.isFile()) files.add(cur);
+        int limit = maxLines > 0 ? maxLines : 2000;
+        for (File f : files) {
+            try {
+                String text = readText(f);
+                String[] lines = text.split("\\n");
+                for (String line : lines) {
+                    if (line.isEmpty()) continue;
+                    out.add(line);
+                    if (out.size() > limit) out.remove(0);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public boolean clearVirtualLogs(String requestingPackage, String targetPackage) {
+        if (targetPackage == null || targetPackage.isEmpty()) targetPackage = requestingPackage;
+        String systemDir = systemDirPath();
+        if (systemDir == null || targetPackage == null) return false;
+        File dir = new File(systemDir, "debug_logs");
+        boolean ok = true;
+        for (String name : new String[]{targetPackage + ".log", targetPackage + ".log.1"}) {
+            File f = new File(dir, name);
+            if (!f.exists()) continue;
+            try (java.io.FileOutputStream ignored = new java.io.FileOutputStream(f, false)) {
+                // truncate while the app's append stream stays valid (O_APPEND)
+            } catch (Throwable t) {
+                ok = false;
+            }
+        }
+        return ok;
+    }
+
+    private static String readText(File file) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file);
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String readSmall(File file) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] buf = new byte[512];
+            int n = in.read(buf);
+            return n > 0 ? new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8) : "";
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 

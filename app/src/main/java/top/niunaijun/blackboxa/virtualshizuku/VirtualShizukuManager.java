@@ -10,6 +10,7 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
 import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
+import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
 import dev.injectadb.virtualshizuku.android.BinderDelivery;
 import dev.injectadb.virtualshizuku.android.VirtualShizukuService;
 import dev.injectadb.virtualshizuku.router.RemoteTransactRouter;
@@ -17,6 +18,8 @@ import dev.injectadb.virtualshizuku.userservice.UserServiceRegistry;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback;
+import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
+import top.niunaijun.blackboxa.virtualshizuku.debug.VirtualDebugAgent;
 
 /**
  * Wiring between PixelBox (develop / privacy branch) and VirtualShizuku.
@@ -65,7 +68,9 @@ public final class VirtualShizukuManager {
         };
 
         PixelBlackboxContainer container = new PixelBlackboxContainer(BlackBoxCore.get(), 0);
-        VirtualShell shell = new VirtualShell(container, policy, null);
+        AgentCapabilities agent = new AgentCapabilities(
+                new RemoteDebugDeviceBridge(), policy, null);
+        VirtualShell shell = new VirtualShell(container, policy, agent);
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         this.service.setRouter(new RemoteTransactRouter(policy));
         this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));
@@ -256,6 +261,13 @@ public final class VirtualShizukuManager {
             private void deliver(String packageName, String processName, Application application) {
                 if (packageName == null || application == null) return;
                 applications.put(packageName, application);
+                try {
+                    if (!packageName.equals(BlackBoxCore.getHostPkg())) {
+                        VirtualDebugAgent.start(packageName, processName, application);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "debug agent start failed: " + t.getMessage());
+                }
                 boolean delivered = BinderDelivery.deliver(application, packageName, service);
                 Log.d(TAG, "binder delivery to " + packageName + " (" + processName + "): " + delivered);
             }

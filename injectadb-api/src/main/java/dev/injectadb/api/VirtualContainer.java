@@ -69,4 +69,27 @@ public interface VirtualContainer {
     default boolean setAdminActive(String requestingPackage, String component, boolean active) {
         return false;
     }
+
+    /** Foreground virtual app package reported by the injected debug agents, or null. */
+    default String foregroundPackage() { return null; }
+
+    /** Container-local virtual log lines for a virtual package (newest last). */
+    default java.util.List<String> readVirtualLogs(String requestingPackage, String targetPackage,
+                                                   int maxLines) {
+        return java.util.Collections.emptyList();
+    }
+
+    default boolean clearVirtualLogs(String requestingPackage, String targetPackage) {
+        return false;
+    }
+
+    /** Convert a container-private path back to the shell-visible path. */
+    default String displayShellPath(String requestingPackage, String containerPath) {
+        return containerPath;
+    }
+
+    /** Whether a resolved path is inside the container's virtual filesystem. */
+    default boolean isFileCommandAllowed(String requestingPackage, String containerPath) {
+        return containerPath != null;
+    }
 }

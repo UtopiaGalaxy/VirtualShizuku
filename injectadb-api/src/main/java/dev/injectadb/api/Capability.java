@@ -14,5 +14,6 @@ public enum Capability {
     SETTINGS_WRITE,
     APP_OPS_WRITE,
     SHELL_COMMANDS,
-    USER_SERVICE
+    USER_SERVICE,
+    LOG_READ
 }

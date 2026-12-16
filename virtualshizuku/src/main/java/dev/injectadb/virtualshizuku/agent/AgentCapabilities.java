@@ -64,6 +64,37 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
     }
 
     @Override
+    public ShellCommandHandler.ShellResult input(String requestingPackage, String[] args) {
+        setCurrentPackage(requestingPackage);
+        return input(args);
+    }
+
+    @Override
+    public ShellCommandHandler.ShellResult screencap(String requestingPackage, String[] args) {
+        setCurrentPackage(requestingPackage);
+        return screencap(args);
+    }
+
+    @Override
+    public ShellCommandHandler.ShellResult uiDump(String requestingPackage, String[] args) {
+        setCurrentPackage(requestingPackage);
+        return uiDump(args);
+    }
+
+    @Override
+    public byte[] captureScreenshot(String requestingPackage) {
+        setCurrentPackage(requestingPackage);
+        if (!allowed(Capability.SCREENSHOT, "screencap")) {
+            return null;
+        }
+        byte[] png = bridge.screenshot();
+        if (png != null && redactor != null) {
+            png = redactor.redactScreenshot(currentPackage, png);
+        }
+        return png;
+    }
+
+    @Override
     public ShellCommandHandler.ShellResult input(String[] args) {
         if (args.length == 0) return ShellCommandHandler.ShellResult.error("input: no subcommand\n");
         if (!allowed(Capability.INPUT_INJECTION, "input " + dev.injectadb.api.Compat.join(" ", args))) {
