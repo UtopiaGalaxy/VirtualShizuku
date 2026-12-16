@@ -146,18 +146,25 @@ public final class VirtualShizukuService extends Binder {
                 try {
                     inner.appendFrom(data, data.dataPosition(), data.dataAvail());
                     boolean handled = false;
+                    RemoteTransactRouter.Outcome outcome = null;
                     if (router != null && target != null) {
-                        RemoteTransactRouter.Outcome outcome = router.route(pkg,
+                        outcome = router.route(pkg,
                                 target.getInterfaceDescriptor(), targetCode, inner, reply, targetFlags);
                         handled = outcome == RemoteTransactRouter.Outcome.HANDLED;
                     }
-                    if (!handled) {
+                    if (!handled && target != null
+                            && outcome != RemoteTransactRouter.Outcome.DENIED_BY_POLICY
+                            && remoteTransact != null) {
                         handled = remoteTransact.transact(pkg, target, targetCode, inner, reply, targetFlags);
                     }
                     if (!handled) {
+                        String descriptor = target != null
+                                ? target.getInterfaceDescriptor() : "null";
+                        String reason = outcome == RemoteTransactRouter.Outcome.DENIED_BY_POLICY
+                                ? "denied by policy: "
+                                : "remote transact not routed yet: ";
                         reply.writeException(new SecurityException(
-                                "VirtualShizuku: remote transact not routed yet: "
-                                        + (target != null ? target.getInterfaceDescriptor() : "null")));
+                                "VirtualShizuku: " + reason + descriptor));
                     }
                 } finally {
                     inner.recycle();
