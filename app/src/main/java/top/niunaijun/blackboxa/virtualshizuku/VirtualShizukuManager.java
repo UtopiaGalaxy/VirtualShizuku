@@ -1,6 +1,7 @@
 package top.niunaijun.blackboxa.virtualshizuku;
 
 import android.app.Application;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -257,6 +258,15 @@ public final class VirtualShizukuManager {
                                                  Application application, int userId) {
                 // Retry in case the client library was not ready earlier.
                 deliver(packageName, processName, application);
+            }
+
+            @Override
+            public void onActivityResumed(Activity activity) {
+                try {
+                    VirtualDebugAgent.onActivityResumed(activity);
+                } catch (Throwable t) {
+                    Log.w(TAG, "debug agent resume failed: " + t.getMessage());
+                }
             }
 
             private void deliver(String packageName, String processName, Application application) {

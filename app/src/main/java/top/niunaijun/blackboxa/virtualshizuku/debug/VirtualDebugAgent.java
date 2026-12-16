@@ -66,6 +66,12 @@ public final class VirtualDebugAgent {
 
     private VirtualDebugAgent() {}
 
+    public static void onActivityResumed(Activity activity) {
+        if (activity == null) return;
+        resumedActivity = activity;
+        refreshForeground();
+    }
+
     public static void start(String packageName, String processName, Application application) {
         if (packageName == null || application == null) return;
         synchronized (LOCK) {
