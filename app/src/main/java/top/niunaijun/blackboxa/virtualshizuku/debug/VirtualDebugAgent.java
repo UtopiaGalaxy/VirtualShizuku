@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.utils.VirtualDebugLog;
+import dev.injectadb.api.VirtualDiagnostics;
 
 /**
  * Injected into each virtual app process. It owns the target app's real view
@@ -68,6 +69,8 @@ public final class VirtualDebugAgent {
 
     public static void onActivityResumed(Activity activity) {
         if (activity == null) return;
+        VirtualDiagnostics.log("onActivityResumed pkg=" + sPackage
+                + " pid=" + Process.myPid() + " activity=" + activity.getClass().getName());
         resumedActivity = activity;
         refreshForeground();
     }
@@ -80,9 +83,19 @@ public final class VirtualDebugAgent {
             sPackage = packageName;
             sApp = application;
             try {
-                VirtualDebugLog.configure(packageName,
+            VirtualDebugLog.configure(packageName,
                         new File(BEnvironment.getSystemDir(), "debug_logs"));
-            } catch (Throwable ignored) {
+                VirtualDiagnostics.log("start pkg=" + packageName
+                        + " process=" + processName
+                        + " pid=" + Process.myPid() + " uid=" + Process.myUid()
+                        + " debuggable=" + ((application.getApplicationInfo().flags
+                                & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+                        + " systemDir=" + BEnvironment.getSystemDir()
+                        + " appCache=" + application.getCacheDir()
+                        + " appFiles=" + application.getFilesDir()
+                        + " bcoreLoader=" + BEnvironment.class.getClassLoader());
+            } catch (Throwable t) {
+                VirtualDiagnostics.log("start path log failed: " + t);
             }
             try {
                 String nativeDir = application.getApplicationInfo().nativeLibraryDir;
@@ -106,10 +119,14 @@ public final class VirtualDebugAgent {
                     + "-" + Process.myPid();
             try {
                 final LocalServerSocket server = new LocalServerSocket(sSocketName);
+                VirtualDiagnostics.log("socket server created name=" + sSocketName
+                        + " pid=" + Process.myPid());
                 Thread thread = new Thread(() -> serve(server), "vshizuku-debug-agent");
                 thread.setDaemon(true);
                 thread.start();
             } catch (Throwable t) {
+                VirtualDiagnostics.log("socket server failed name=" + sSocketName
+                        + " error=" + t);
                 Log.w(TAG, "debug socket unavailable: " + t);
             }
             application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
@@ -180,24 +197,51 @@ public final class VirtualDebugAgent {
         if (line.equals(sLastForegroundLine)) return;
         try {
             File dir = new File(BEnvironment.getSystemDir(), DIR_NAME);
+            boolean created = false;
             if (!dir.exists()) dir.mkdirs();
+            created = dir.exists();
             File tmp = new File(dir, FOREGROUND_FILE + "." + Process.myPid() + ".tmp");
             File out = new File(dir, FOREGROUND_FILE);
+            VirtualDiagnostics.log("foreground write pkg=" + pkg
+                    + " pid=" + Process.myPid()
+                    + " dir=" + dir.getAbsolutePath()
+                    + " dirExists=" + created
+                    + " tmp=" + tmp.getAbsolutePath()
+                    + " out=" + out.getAbsolutePath()
+                    + " line=" + line.trim());
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(line.getBytes(StandardCharsets.UTF_8));
             }
-            if (!tmp.renameTo(out)) {
+            boolean renamed = tmp.renameTo(out);
+            if (!renamed) {
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(line.getBytes(StandardCharsets.UTF_8));
                 }
                 tmp.delete();
             }
+            String content = "";
+            try {
+                byte[] buf = new byte[256];
+                try (java.io.FileInputStream in = new java.io.FileInputStream(out)) {
+                    int n = in.read(buf);
+                    if (n > 0) content = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+                }
+            } catch (Throwable ignored) {
+            }
+            VirtualDiagnostics.log("foreground written pkg=" + pkg
+                    + " renamed=" + renamed
+                    + " exists=" + out.isFile()
+                    + " length=" + out.length()
+                    + " canonical=" + out.getCanonicalPath()
+                    + " content=" + content);
             sLastForegroundLine = line;
             if (!sForegroundLogged) {
                 sForegroundLogged = true;
                 Log.i(TAG, "foreground registered " + pkg + " pid=" + Process.myPid());
             }
         } catch (Throwable t) {
+            VirtualDiagnostics.log("foreground write failed pkg=" + pkg
+                    + " pid=" + Process.myPid() + " error=" + t);
             if (!sForegroundLogged) {
                 sForegroundLogged = true;
                 Log.w(TAG, "foreground write failed: " + t);

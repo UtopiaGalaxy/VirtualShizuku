@@ -3,6 +3,7 @@ package dev.injectadb.virtualshizuku.agent;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.api.VirtualDiagnostics;
 import dev.injectadb.virtualshizuku.VirtualShell;
 
 /**
@@ -60,7 +61,15 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
     }
 
     private boolean inBounds(int x, int y) {
-        return x >= 0 && y >= 0 && x < bridge.displayWidth() && y < bridge.displayHeight();
+        int width = bridge.displayWidth();
+        int height = bridge.displayHeight();
+        boolean ok = x >= 0 && y >= 0 && x < width && y < height;
+        if (!ok) {
+            VirtualDiagnostics.log("agent bounds fail x=" + x + " y=" + y
+                    + " width=" + width + " height=" + height
+                    + " package=" + currentPackage);
+        }
+        return ok;
     }
 
     @Override
@@ -88,6 +97,9 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
             return null;
         }
         byte[] png = bridge.screenshot();
+        if (png == null) {
+            VirtualDiagnostics.log("agent captureScreenshot null package=" + currentPackage);
+        }
         if (png != null && redactor != null) {
             png = redactor.redactScreenshot(currentPackage, png);
         }
@@ -139,7 +151,10 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
             return ShellCommandHandler.ShellResult.error("Permission denied: screencap\n");
         }
         byte[] png = bridge.screenshot();
-        if (png == null) return err("screencap failed");
+        if (png == null) {
+            VirtualDiagnostics.log("agent screenshot null package=" + currentPackage);
+            return err("screencap failed");
+        }
         if (redactor != null) png = redactor.redactScreenshot(currentPackage, png);
         // Path form (screencap /sdcard/x.png) is written by the integration
         // layer; the core reports size so callers can verify capture worked.
@@ -152,7 +167,10 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
             return ShellCommandHandler.ShellResult.error("Permission denied: uiautomator\n");
         }
         String xml = bridge.uiTree();
-        if (xml == null) return err("uiautomator dump failed");
+        if (xml == null) {
+            VirtualDiagnostics.log("agent uiTree null package=" + currentPackage);
+            return err("uiautomator dump failed");
+        }
         if (redactor != null) xml = redactor.redactUiTree(currentPackage, xml);
         return ShellCommandHandler.ShellResult.ok(xml + "\n");
     }

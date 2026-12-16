@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import dalvik.system.DexClassLoader;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
+import dev.injectadb.api.VirtualDiagnostics;
 import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
 import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
@@ -115,6 +116,18 @@ public class VirtualShizukuProcessService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        VirtualDiagnostics.setSink(message ->
+                Log.i("VShizukuDiag", "proc host " + message));
+        VirtualDiagnostics.log("onCreate pkg=" + getPackageName()
+                + " pid=" + android.os.Process.myPid()
+                + " uid=" + android.os.Process.myUid()
+                + " debuggable=" + ((getApplicationInfo().flags
+                        & ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+                + " apk=" + getApplicationInfo().sourceDir
+                + " cacheDir=" + getCacheDir()
+                + " filesDir=" + getFilesDir()
+                + " bcoreClassLoader="
+                + BEnvironment.class.getClassLoader());
         grants = VirtualShizukuManager.init(this);
         PolicyEngine policy = new PolicyEngine() {
             @Override public Decision check(String pkg, Capability cap, String detail) {
@@ -130,6 +143,10 @@ public class VirtualShizukuProcessService extends Service {
         VirtualShellDefaults.seed(shell, this);
         installShims();
         configureExecEnvironment();
+        VirtualDiagnostics.log("configureExecEnvironment systemDir="
+                + BEnvironment.getSystemDir()
+                + " virtualRoot=" + BEnvironment.getVirtualRoot()
+                + " bcoreClassLoader=" + BEnvironment.class.getClassLoader());
         installExecHook();
         startSocketServer();
         Log.i(TAG, "dedicated VirtualShizuku process ready, pid=" + android.os.Process.myPid());

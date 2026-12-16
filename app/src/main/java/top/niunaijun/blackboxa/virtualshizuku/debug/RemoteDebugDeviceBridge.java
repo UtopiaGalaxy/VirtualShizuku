@@ -11,6 +11,7 @@ import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 
 import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
+import dev.injectadb.api.VirtualDiagnostics;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 
 /**
@@ -39,30 +40,56 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
 
     private static Agent currentAgent() {
         try {
-            File file = new File(new File(BEnvironment.getSystemDir(), DIR_NAME), FOREGROUND_FILE);
+            File base = new File(BEnvironment.getSystemDir(), DIR_NAME);
+            File file = new File(base, FOREGROUND_FILE);
+            VirtualDiagnostics.log("bridge currentAgent systemDir="
+                    + BEnvironment.getSystemDir()
+                    + " dir=" + base.getAbsolutePath()
+                    + " path=" + file.getAbsolutePath()
+                    + " isFile=" + file.isFile()
+                    + " length=" + file.length());
             if (!file.isFile()) return null;
             FileInputStream in = new FileInputStream(file);
             byte[] buf = new byte[512];
             int n = in.read(buf);
             in.close();
-            if (n <= 0) return null;
+            if (n <= 0) {
+                VirtualDiagnostics.log("bridge foreground empty length=" + file.length());
+                return null;
+            }
             String line = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+            VirtualDiagnostics.log("bridge foreground content=" + line);
             String[] parts = line.split("\\s+");
-            if (parts.length < 3) return null;
+            if (parts.length < 3) {
+                VirtualDiagnostics.log("bridge foreground parse failed parts=" + line);
+                return null;
+            }
             int pid = Integer.parseInt(parts[1]);
-            if (!new File("/proc/" + pid).exists()) return null;
+            boolean procExists = new File("/proc/" + pid).exists();
+            VirtualDiagnostics.log("bridge agent pkg=" + parts[0] + " pid=" + pid
+                    + " procExists=" + procExists + " socket=" + parts[2]);
+            if (!procExists) return null;
             return new Agent(parts[0], pid, parts[2]);
         } catch (Throwable t) {
+            VirtualDiagnostics.log("bridge currentAgent failed error=" + t);
             return null;
         }
     }
 
     private byte[] send(String command) {
         Agent agent = currentAgent();
-        if (agent == null) return null;
+        if (agent == null) {
+            VirtualDiagnostics.log("bridge send no agent cmd=" + command);
+            return null;
+        }
+        VirtualDiagnostics.log("bridge send cmdsize=" + command.length()
+                + " prefix=" + command.substring(0, Math.min(24, command.length()))
+                + " pkg=" + agent.packageName + " pid=" + agent.pid
+                + " socket=" + agent.socketName);
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress(agent.socketName,
                     LocalSocketAddress.Namespace.ABSTRACT));
+            VirtualDiagnostics.log("bridge connected socket=" + agent.socketName);
             socket.setSoTimeout(3000);
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
             DataInputStream in = new DataInputStream(socket.getInputStream());
@@ -73,8 +100,13 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
             if (!ok || length < 0 || length > 16 * 1024 * 1024) return null;
             byte[] data = new byte[length];
             in.readFully(data);
+            VirtualDiagnostics.log("bridge response ok=" + ok + " length=" + length
+                    + " cmd=" + command.substring(0, Math.min(24, command.length())));
             return data;
         } catch (Throwable t) {
+            VirtualDiagnostics.log("bridge send failed socket=" + agent.socketName
+                    + " cmdPrefix=" + command.substring(0, Math.min(24, command.length()))
+                    + " error=" + t);
             return null;
         }
     }

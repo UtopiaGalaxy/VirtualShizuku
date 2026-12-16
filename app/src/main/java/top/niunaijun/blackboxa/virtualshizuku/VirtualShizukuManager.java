@@ -4,11 +4,13 @@ import android.app.Application;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.util.Log;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
+import dev.injectadb.api.VirtualDiagnostics;
 import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
 import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
@@ -49,6 +51,22 @@ public final class VirtualShizukuManager {
         // getApplicationContext() is still null; the base context works.
         Context app = context.getApplicationContext();
         this.appContext = app != null ? app : context;
+        VirtualDiagnostics.setSink(message ->
+                Log.i("VShizukuDiag", "proc app " + message));
+        try {
+            VirtualDiagnostics.log("managerInit pkg=" + appContext.getPackageName()
+                    + " hostPkg=" + BlackBoxCore.getHostPkg()
+                    + " appPkg=" + BlackBoxCore.getAppPackageName()
+                    + " pid=" + android.os.Process.myPid()
+                    + " uid=" + android.os.Process.myUid()
+                    + " debuggable=" + ((context.getApplicationInfo().flags
+                            & ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+                    + " apk=" + context.getApplicationInfo().sourceDir
+                    + " cacheDir=" + appContext.getCacheDir()
+                    + " filesDir=" + appContext.getFilesDir());
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("managerInit log failed: " + t);
+        }
 
         VirtualShizukuService.PermissionStore store = new VirtualShizukuService.PermissionStore() {
             @Override public boolean isGranted(String packageName) {

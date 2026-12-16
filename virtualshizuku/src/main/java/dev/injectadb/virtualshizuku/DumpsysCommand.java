@@ -2,6 +2,7 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.api.VirtualDiagnostics;
 import dev.injectadb.api.VirtualContainer;
 
 import java.util.List;
@@ -148,6 +149,8 @@ public final class DumpsysCommand implements VirtualCommand {
             return ok("ACTIVITY MANAGER BROADCAST STATE (virtual)\n");
         }
         String top = container.topPackage();
+        VirtualDiagnostics.log("dumpsys activity top=" + top
+                + " requestingPackage=" + requestingPackage);
         return ok("topResumedActivity=" + (top == null ? "null" : top) + "\n"
                 + "mResumedActivity=" + (top == null ? "null" : top) + "\n");
     }

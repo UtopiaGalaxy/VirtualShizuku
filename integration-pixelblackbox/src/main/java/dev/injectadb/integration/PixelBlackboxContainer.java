@@ -1,6 +1,7 @@
 package dev.injectadb.integration;
 
 import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.api.VirtualDiagnostics;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -360,15 +361,29 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     @Override
     public String foregroundPackage() {
         try {
-            File dir = new File(systemDirPath(), "vshizuku-debug");
+            String systemDir = systemDirPath();
+            File dir = new File(systemDir, "vshizuku-debug");
             File file = new File(dir, "foreground");
+            VirtualDiagnostics.log("container foreground systemDir=" + systemDir
+                    + " path=" + file.getAbsolutePath()
+                    + " isFile=" + file.isFile()
+                    + " length=" + file.length());
             if (!file.isFile()) return null;
-            String[] parts = readSmall(file).trim().split("\\s+");
-            if (parts.length < 2) return null;
+            String content = readSmall(file).trim();
+            VirtualDiagnostics.log("container foreground content=" + content);
+            String[] parts = content.split("\\s+");
+            if (parts.length < 2) {
+                VirtualDiagnostics.log("container foreground parse failed: " + content);
+                return null;
+            }
             int pid = Integer.parseInt(parts[1]);
-            if (!new File("/proc/" + pid).exists()) return null;
+            boolean procExists = new File("/proc/" + pid).exists();
+            VirtualDiagnostics.log("container foreground pkg=" + parts[0]
+                    + " pid=" + pid + " procExists=" + procExists);
+            if (!procExists) return null;
             return parts[0];
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("container foreground failed: " + t);
             return null;
         }
     }
