@@ -14,11 +14,10 @@ import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
 
-import java.io.BufferedReader;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileWriter;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,6 +29,8 @@ import dev.injectadb.integration.PixelBlackboxContainer;
 import dev.injectadb.virtualshizuku.VirtualShell;
 import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.NativeCore;
+import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
 
 /**
@@ -119,9 +120,46 @@ public class VirtualShizukuProcessService extends Service {
         AgentCapabilities agent = new AgentCapabilities(
                 new RemoteDebugDeviceBridge(), policy, null);
         shell = new VirtualShell(new PixelBlackboxContainer(BlackBoxCore.get(), 0), policy, agent);
+        VirtualShellDefaults.seed(shell, this);
         installShims();
+        configureExecEnvironment();
+        installExecHook();
         startSocketServer();
         Log.i(TAG, "dedicated VirtualShizuku process ready, pid=" + android.os.Process.myPid());
+    }
+
+    /**
+     * The dedicated process owns PATH shims, but a UserService may supply its
+     * own PATH (or call a shell with an explicit environment). The native
+     * fork hook therefore prepends the shim directory and rewrites virtual
+     * paths for every child the service starts.
+     */
+    private void configureExecEnvironment() {
+        try {
+            BEnvironment.load();
+            File root = BEnvironment.getVirtualRoot();
+            File tmp = new File(root, "data/local/tmp");
+            tmp.mkdirs();
+            File sdcard = BEnvironment.getExternalUserDir(0);
+            sdcard.mkdirs();
+            new File(sdcard, "Download").mkdirs();
+            File shimDir = new File(getFilesDir(), "vshizuku-bin");
+            android.system.Os.setenv("VSHIZUKU_VROOT", root.getAbsolutePath(), true);
+            android.system.Os.setenv("VSHIZUKU_TMP_DIR", tmp.getAbsolutePath(), true);
+            android.system.Os.setenv("VSHIZUKU_SDCARD_DIR", sdcard.getAbsolutePath(), true);
+            android.system.Os.setenv("VSHIZUKU_SHIM_DIR", shimDir.getAbsolutePath(), true);
+        } catch (Throwable t) {
+            Log.w(TAG, "exec environment setup failed: " + t.getMessage());
+        }
+    }
+
+    private void installExecHook() {
+        try {
+            NativeCore.init(android.os.Build.VERSION.SDK_INT);
+            NativeCore.hookProcessExec();
+        } catch (Throwable t) {
+            Log.w(TAG, "process exec hook failed: " + t.getMessage());
+        }
     }
 
     /** PATH shims for privileged commands; everything else is untouched. */
@@ -181,9 +219,8 @@ public class VirtualShizukuProcessService extends Service {
     }
 
     private void handleShim(LocalSocket socket) {
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-             OutputStream out = socket.getOutputStream()) {
+        try (DataInputStream in = new DataInputStream(socket.getInputStream());
+             DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
             // The abstract socket is reachable from other processes on the
             // device. Only our own app uid (the UserService shim processes
             // inherit it) may issue commands.
@@ -197,19 +234,41 @@ public class VirtualShizukuProcessService extends Service {
                 }
             } catch (Throwable ignored) {
             }
-            String pkg = reader.readLine();
-            String command = reader.readLine();
-            dev.injectadb.api.ShellCommandHandler.ShellResult result = shell.execute(
-                    pkg != null ? pkg : "unknown", command != null ? command : "");
-            out.write(result.stdout.getBytes(StandardCharsets.UTF_8));
-            out.write(result.stderr.getBytes(StandardCharsets.UTF_8));
-            out.write(("\n__VSHIZUKU_EXIT__" + result.exitCode + "\n").getBytes(StandardCharsets.UTF_8));
+            byte[] pkgBytes = readFrame(in, 4096);
+            byte[] cwdBytes = readFrame(in, 4096);
+            int argc = in.readInt();
+            if (argc < 0 || argc > 1024) throw new IllegalArgumentException("bad argc " + argc);
+            String[] argv = new String[argc];
+            for (int i = 0; i < argc; i++) {
+                argv[i] = new String(readFrame(in, 1024 * 1024), StandardCharsets.UTF_8);
+            }
+            byte[] stdin = readFrame(in, 16 * 1024 * 1024);
+            String pkg = new String(pkgBytes, StandardCharsets.UTF_8);
+            String cwd = new String(cwdBytes, StandardCharsets.UTF_8);
+            dev.injectadb.api.ShellCommandHandler.ShellResult result = shell.executeArgs(
+                    pkg != null && !pkg.isEmpty() ? pkg : "unknown",
+                    argv, stdin, cwd != null && !cwd.isEmpty() ? cwd : null);
+            byte[] stdout = result.stdoutBytes;
+            byte[] stderr = result.stderrBytes;
+            out.writeInt(stdout.length);
+            out.write(stdout);
+            out.writeInt(stderr.length);
+            out.write(stderr);
+            out.writeInt(result.exitCode);
             out.flush();
         } catch (Throwable t) {
             Log.w(TAG, "shim handle failed: " + t.getMessage());
         } finally {
             try { socket.close(); } catch (Throwable ignored) {}
         }
+    }
+
+    private static byte[] readFrame(DataInputStream in, int max) throws Exception {
+        int length = in.readInt();
+        if (length < 0 || length > max) throw new IllegalArgumentException("bad frame " + length);
+        byte[] data = new byte[length];
+        in.readFully(data);
+        return data;
     }
 
     private static void makeNativeLibsExecutable(String dir) {

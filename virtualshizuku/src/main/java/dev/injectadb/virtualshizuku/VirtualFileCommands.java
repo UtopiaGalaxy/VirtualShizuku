@@ -28,12 +28,30 @@ final class VirtualFileCommands {
     private static final int MAX_WALK = 20000;
 
     private final VirtualContainer container;
+    private final ThreadLocal<String> currentCwd = new ThreadLocal<>();
+    private final ThreadLocal<byte[]> currentStdin = new ThreadLocal<>();
 
     VirtualFileCommands(VirtualContainer container) {
         this.container = container;
     }
 
     ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args) {
+        return run(pkg, cmd, args, null, null);
+    }
+
+    ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args,
+                                        byte[] stdin, String cwd) {
+        currentCwd.set(cwd);
+        currentStdin.set(stdin);
+        try {
+            return dispatch(pkg, cmd, args);
+        } finally {
+            currentCwd.remove();
+            currentStdin.remove();
+        }
+    }
+
+    private ShellCommandHandler.ShellResult dispatch(String pkg, String cmd, String[] args) {
         switch (cmd) {
             case "ls": return ls(pkg, args);
             case "cat": return cat(pkg, args);
@@ -70,6 +88,12 @@ final class VirtualFileCommands {
 
     private File resolve(String pkg, String path) {
         if (path == null) return null;
+        if (!path.startsWith("/")) {
+            String cwd = currentCwd.get();
+            if (cwd != null && !cwd.isEmpty()) {
+                path = cwd.endsWith("/") ? cwd + path : cwd + "/" + path;
+            }
+        }
         String real = container.resolveShellPath(pkg, path);
         if (real == null || real.isEmpty()) return null;
         if (!container.isFileCommandAllowed(pkg, real)) return null;
@@ -125,20 +149,28 @@ final class VirtualFileCommands {
     }
 
     private ShellCommandHandler.ShellResult cat(String pkg, String[] args) {
-        if (args.length == 0) return err("cat: missing file\n");
-        StringBuilder out = new StringBuilder();
+        if (args.length == 0) {
+            byte[] stdin = currentStdin.get();
+            return ShellCommandHandler.ShellResult.ok(stdin != null ? stdin : new byte[0]);
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (String p : args) {
+            if (p.equals("-")) {
+                byte[] stdin = currentStdin.get();
+                if (stdin != null) out.write(stdin, 0, stdin.length);
+                continue;
+            }
             File f = resolve(pkg, p);
             if (f == null) return err("cat: " + p + ": path is not accessible\n");
             if (!f.isFile()) return err("cat: " + p + ": No such file\n");
             try {
                 byte[] data = readLimited(f, MAX_READ);
-                out.append(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+                out.write(data, 0, data.length);
             } catch (IOException e) {
                 return err("cat: " + p + ": " + e.getMessage() + "\n");
             }
         }
-        return ShellCommandHandler.ShellResult.ok(out.toString());
+        return ShellCommandHandler.ShellResult.ok(out.toByteArray());
     }
 
     private ShellCommandHandler.ShellResult stat(String pkg, String[] args) {
@@ -320,76 +352,189 @@ final class VirtualFileCommands {
 
     private ShellCommandHandler.ShellResult grep(String pkg, String[] args) {
         boolean lineNo = false, ignoreCase = false, invert = false, quiet = false;
-        List<String> rest = new ArrayList<>();
-        for (String a : args) {
+        boolean countOnly = false, onlyMatching = false, fixed = false;
+        int maxMatches = -1;
+        String patternText = null;
+        List<String> files = new ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a == null) continue;
+            if (a.equals("--")) {
+                for (int j = i + 1; j < args.length; j++) {
+                    if (patternText == null) patternText = args[j];
+                    else files.add(args[j]);
+                }
+                break;
+            }
+            if (a.equals("-m") || a.equals("--max-count")) {
+                if (i + 1 < args.length) {
+                    try { maxMatches = Integer.parseInt(args[++i]); } catch (NumberFormatException ignored) {}
+                }
+                continue;
+            }
+            if (a.equals("-e")) {
+                if (i + 1 < args.length) patternText = args[++i];
+                continue;
+            }
+            if (a.startsWith("--")) continue;
             if (a.startsWith("-") && a.length() > 1) {
-                if (a.contains("n")) lineNo = true;
-                if (a.contains("i")) ignoreCase = true;
-                if (a.contains("v")) invert = true;
-                if (a.contains("q")) quiet = true;
-            } else rest.add(a);
+                if (a.equals("-A") || a.equals("-B") || a.equals("-C")) { i++; continue; }
+                for (int k = 1; k < a.length(); k++) {
+                    char c = a.charAt(k);
+                    switch (c) {
+                        case 'n': lineNo = true; break;
+                        case 'i': ignoreCase = true; break;
+                        case 'v': invert = true; break;
+                        case 'q': quiet = true; break;
+                        case 'c': countOnly = true; break;
+                        case 'o': onlyMatching = true; break;
+                        case 'E': case 'e': break;
+                        case 'F': fixed = true; break;
+                        case 'm':
+                            try {
+                                String num = k + 1 < a.length() ? a.substring(k + 1) : null;
+                                if (num != null && !num.isEmpty()) {
+                                    maxMatches = Integer.parseInt(num);
+                                    k = a.length();
+                                } else if (i + 1 < args.length) {
+                                    maxMatches = Integer.parseInt(args[++i]);
+                                    k = a.length();
+                                }
+                            } catch (NumberFormatException ignored) {}
+                            break;
+                        default: break;
+                    }
+                }
+                continue;
+            }
+            if (patternText == null) patternText = a;
+            else files.add(a);
         }
-        if (rest.size() < 2) return err("grep: usage grep [options] PATTERN FILE...\n");
-        Pattern pattern = Pattern.compile(rest.get(0),
+        if (patternText == null) return err("grep: usage grep [options] PATTERN FILE...\n");
+        Pattern pattern = Pattern.compile(fixed ? Pattern.quote(patternText) : patternText,
                 ignoreCase ? Pattern.CASE_INSENSITIVE : 0);
         StringBuilder out = new StringBuilder();
         boolean matched = false;
-        for (int i = 1; i < rest.size(); i++) {
-            File f = resolve(pkg, rest.get(i));
-            if (f == null) return err("grep: " + rest.get(i) + ": path is not accessible\n");
-            if (!f.isFile()) return err("grep: " + rest.get(i) + ": No such file\n");
-            try {
-                String text = new String(readLimited(f, MAX_READ),
+        long totalMatches = 0;
+        List<String> inputs = new ArrayList<>();
+        if (files.isEmpty()) inputs.add("-");
+        else inputs.addAll(files);
+        for (String name : inputs) {
+            String text;
+            if (name.equals("-")) {
+                byte[] stdin = currentStdin.get();
+                text = new String(stdin != null ? stdin : new byte[0],
                         java.nio.charset.StandardCharsets.UTF_8);
-                String[] lines = text.split("\n", -1);
-                for (int n = 0; n < lines.length; n++) {
-                    boolean m = pattern.matcher(lines[n]).find();
-                    if (m == invert) continue;
-                    matched = true;
-                    if (quiet) return ShellCommandHandler.ShellResult.ok("");
-                    if (rest.size() > 2) out.append(rest.get(i)).append(":");
-                    if (lineNo) out.append(n + 1).append(":");
-                    out.append(lines[n]).append("\n");
+            } else {
+                File f = resolve(pkg, name);
+                if (f == null) return err("grep: " + name + ": path is not accessible\n");
+                if (!f.isFile()) return err("grep: " + name + ": No such file\n");
+                try {
+                    text = new String(readLimited(f, MAX_READ),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    return err("grep: " + name + ": " + e.getMessage() + "\n");
                 }
-            } catch (IOException e) {
-                return err("grep: " + rest.get(i) + ": " + e.getMessage() + "\n");
             }
+            String[] lines = text.split("\n", -1);
+            int lineMatches = 0;
+            for (int n = 0; n < lines.length; n++) {
+                if (n == lines.length - 1 && lines[n].isEmpty()) continue;
+                boolean m = pattern.matcher(lines[n]).find();
+                if (m == invert) continue;
+                matched = true;
+                lineMatches++;
+                totalMatches++;
+                if (quiet) return ShellCommandHandler.ShellResult.ok("");
+                if (!countOnly) {
+                    if (onlyMatching) {
+                        java.util.regex.Matcher matcher = pattern.matcher(lines[n]);
+                        while (matcher.find()) {
+                            if (files.size() > 1) out.append(name).append(":");
+                            out.append(matcher.group()).append("\n");
+                        }
+                    } else {
+                        if (files.size() > 1) out.append(name).append(":");
+                        if (lineNo) out.append(n + 1).append(":");
+                        out.append(lines[n]).append("\n");
+                    }
+                }
+                if (maxMatches > 0 && totalMatches >= maxMatches) break;
+            }
+            if (countOnly) {
+                if (files.size() > 1) out.append(name).append(":");
+                out.append(lineMatches).append("\n");
+            }
+            if (maxMatches > 0 && totalMatches >= maxMatches) break;
         }
         return new ShellCommandHandler.ShellResult(matched ? 0 : 1, out.toString(), "");
     }
 
     private ShellCommandHandler.ShellResult headTail(String pkg, String[] args, boolean head) {
         int count = 10;
+        boolean byBytes = false;
         List<String> files = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("-n") && i + 1 < args.length) {
                 try { count = Integer.parseInt(args[++i]); } catch (NumberFormatException ignored) {}
+            } else if (args[i].equals("-c") && i + 1 < args.length) {
+                byBytes = true;
+                try { count = Integer.parseInt(args[++i]); } catch (NumberFormatException ignored) {}
+            } else if (args[i].startsWith("-n") && args[i].length() > 2) {
+                try { count = Integer.parseInt(args[i].substring(2)); } catch (NumberFormatException ignored) {}
+            } else if (args[i].startsWith("-c") && args[i].length() > 2) {
+                byBytes = true;
+                try { count = Integer.parseInt(args[i].substring(2)); } catch (NumberFormatException ignored) {}
             } else if (args[i].startsWith("-") && args[i].length() > 1) {
                 try { count = Integer.parseInt(args[i].substring(1)); } catch (NumberFormatException ignored) {}
             } else files.add(args[i]);
         }
-        if (files.isEmpty()) return err((head ? "head" : "tail") + ": missing file\n");
-        StringBuilder out = new StringBuilder();
+        if (files.isEmpty()) files.add("-");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (String p : files) {
-            File f = resolve(pkg, p);
-            if (f == null) return err(": path is not accessible\n");
-            if (!f.isFile()) return err((head ? "head" : "tail") + ": " + p + ": No such file\n");
-            try {
-                String text = new String(readLimited(f, MAX_READ),
-                        java.nio.charset.StandardCharsets.UTF_8);
+            byte[] data;
+            if (p.equals("-")) {
+                byte[] stdin = currentStdin.get();
+                data = stdin != null ? stdin : new byte[0];
+            } else {
+                File f = resolve(pkg, p);
+                if (f == null) return err((head ? "head" : "tail") + ": " + p
+                        + ": path is not accessible\n");
+                if (!f.isFile()) return err((head ? "head" : "tail") + ": " + p
+                        + ": No such file\n");
+                try {
+                    data = readLimited(f, MAX_READ);
+                } catch (IOException e) {
+                    return err((head ? "head" : "tail") + ": " + p + ": " + e.getMessage() + "\n");
+                }
+            }
+            if (byBytes) {
+                int n = Math.min(count, data.length);
+                if (head) out.write(data, 0, n);
+                else out.write(data, data.length - n, n);
+            } else {
+                String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
                 String[] lines = text.split("\n", -1);
                 int n = lines.length;
                 if (n > 0 && lines[n - 1].isEmpty()) n--;
                 if (head) {
-                    for (int i = 0; i < Math.min(count, n); i++) out.append(lines[i]).append("\n");
+                    for (int i = 0; i < Math.min(count, n); i++) {
+                        byte[] lineBytes = lines[i].getBytes(
+                                java.nio.charset.StandardCharsets.UTF_8);
+                        out.write(lineBytes, 0, lineBytes.length);
+                        out.write('\n');
+                    }
                 } else {
-                    for (int i = Math.max(0, n - count); i < n; i++) out.append(lines[i]).append("\n");
+                    for (int i = Math.max(0, n - count); i < n; i++) {
+                        byte[] lineBytes = lines[i].getBytes(
+                                java.nio.charset.StandardCharsets.UTF_8);
+                        out.write(lineBytes, 0, lineBytes.length);
+                        out.write('\n');
+                    }
                 }
-            } catch (IOException e) {
-                return err((head ? "head" : "tail") + ": " + p + ": " + e.getMessage() + "\n");
             }
         }
-        return ShellCommandHandler.ShellResult.ok(out.toString());
+        return ShellCommandHandler.ShellResult.ok(out.toByteArray());
     }
 
     private ShellCommandHandler.ShellResult wc(String pkg, String[] args) {
@@ -408,24 +553,34 @@ final class VirtualFileCommands {
             String text;
             long byteCount;
             if (p.equals("-")) {
-                return unsupportedLines();
-            }
-            File f = resolve(pkg, p);
-            if (f == null) return err("wc: " + p + ": path is not accessible\n");
-            if (!f.isFile()) return err("wc: " + p + ": No such file\n");
-            try {
-                byte[] data = readLimited(f, MAX_READ);
+                byte[] data = currentStdin.get();
+                if (data == null) data = new byte[0];
                 byteCount = data.length;
                 text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                return err("wc: " + p + ": " + e.getMessage() + "\n");
+            } else {
+                File f = resolve(pkg, p);
+                if (f == null) return err("wc: " + p + ": path is not accessible\n");
+                if (!f.isFile()) return err("wc: " + p + ": No such file\n");
+                try {
+                    byte[] data = readLimited(f, MAX_READ);
+                    byteCount = data.length;
+                    text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    return err("wc: " + p + ": " + e.getMessage() + "\n");
+                }
             }
             long lineCount = text.isEmpty() ? 0 : text.split("\n", -1).length - (text.endsWith("\n") ? 1 : 0);
             long wordCount = text.trim().isEmpty() ? 0 : text.trim().split("\\s+").length;
-            if (lines) out.append(lineCount).append(" ");
-            if (words) out.append(wordCount).append(" ");
-            if (bytes) out.append(byteCount).append(" ");
-            out.append(p).append("\n");
+            List<String> parts = new ArrayList<>();
+            if (lines) parts.add(Long.toString(lineCount));
+            if (words) parts.add(Long.toString(wordCount));
+            if (bytes) parts.add(Long.toString(byteCount));
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) out.append(" ");
+                out.append(parts.get(i));
+            }
+            if (!p.equals("-")) out.append(" ").append(p);
+            out.append("\n");
         }
         return ShellCommandHandler.ShellResult.ok(out.toString());
     }
@@ -677,7 +832,4 @@ final class VirtualFileCommands {
         return ShellCommandHandler.ShellResult.error(s);
     }
 
-    private static ShellCommandHandler.ShellResult unsupportedLines() {
-        return ShellCommandHandler.ShellResult.error("wc: stdin is not supported\n");
-    }
 }

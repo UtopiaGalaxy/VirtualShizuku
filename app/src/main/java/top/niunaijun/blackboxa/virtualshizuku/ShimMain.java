@@ -3,12 +3,12 @@ package top.niunaijun.blackboxa.virtualshizuku;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -26,6 +26,8 @@ import dev.injectadb.virtualshizuku.LogcatFormat;
  * policy-checked output instead of real system data.
  */
 public final class ShimMain {
+    private static final int MAX_STDIN_BYTES = 16 * 1024 * 1024;
+
     public static void main(String[] args) {
         String pkg = System.getenv("VSHIZUKU_PACKAGE");
         if (pkg == null || pkg.isEmpty()) pkg = "unknown";
@@ -35,43 +37,132 @@ public final class ShimMain {
             String logDir = System.getenv("VSHIZUKU_LOG_DIR");
             if (!clear && logDir != null && !logDir.isEmpty()) {
                 // Policy/audit check through the normal broker path first.
-                int auditExit = socketExecute(pkg, "logcat --audit", false);
+                int auditExit = socketExecute(pkg, new String[]{"logcat", "--audit"}, null, false);
                 if (auditExit == 0) {
                     System.exit(runLogcat(args, new File(logDir)));
                 }
                 System.exit(auditExit);
             }
         }
-        System.exit(socketExecute(pkg, buildCommand(args), true));
-    }
-
-    private static String buildCommand(String[] args) {
-        StringBuilder command = new StringBuilder();
-        for (String arg : args) {
-            if (command.length() > 0) command.append(' ');
-            command.append(arg.contains(" ") ? "'" + arg + "'" : arg);
+        if (args.length == 0) {
+            System.err.println("virtualshizuku shim: missing command");
+            System.exit(127);
         }
-        return command.toString();
+        byte[] stdin = commandReadsStdin(args) ? readStdin() : null;
+        System.exit(socketExecute(pkg, args, stdin, true));
     }
 
-    private static int socketExecute(String pkg, String command, boolean printOutput) {
+    private static boolean commandReadsStdin(String[] args) {
+        if (args == null || args.length == 0) return false;
+        String cmd = args[0];
+        if ("cat".equals(cmd)) {
+            if (args.length == 1) return true;
+            for (int i = 1; i < args.length; i++) if ("-".equals(args[i])) return true;
+            return false;
+        }
+        if ("head".equals(cmd) || "tail".equals(cmd)) {
+            int files = 0;
+            for (int i = 1; i < args.length; i++) {
+                String a = args[i];
+                if (a == null) continue;
+                if ("-n".equals(a) || "-c".equals(a)) { i++; continue; }
+                if (a.startsWith("-") && a.length() > 1) continue;
+                files++;
+                if ("-".equals(a)) return true;
+            }
+            return files == 0;
+        }
+        if ("wc".equals(cmd)) {
+            int files = 0;
+            for (int i = 1; i < args.length; i++) {
+                String a = args[i];
+                if (a != null && a.startsWith("-")) continue;
+                files++;
+                if ("-".equals(a)) return true;
+            }
+            return files == 0;
+        }
+        if ("grep".equals(cmd)) {
+            int files = 0;
+            boolean patternSeen = false;
+            for (int i = 1; i < args.length; i++) {
+                String a = args[i];
+                if (a == null) continue;
+                if ("-m".equals(a) || "-e".equals(a) || "-A".equals(a)
+                        || "-B".equals(a) || "-C".equals(a)) {
+                    if ("-e".equals(a)) patternSeen = true;
+                    i++;
+                    continue;
+                }
+                if (a.startsWith("-") && a.length() > 1) {
+                    if (a.startsWith("-e") && a.length() > 2) patternSeen = true;
+                    continue;
+                }
+                if (!patternSeen) { patternSeen = true; continue; }
+                files++;
+                if ("-".equals(a)) return true;
+            }
+            return files == 0;
+        }
+        return false;
+    }
+
+    private static byte[] readStdin() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            InputStream in = System.in;
+            byte[] buf = new byte[8192];
+            int n;
+            while (out.size() < MAX_STDIN_BYTES && (n = in.read(buf)) > 0) {
+                out.write(buf, 0, Math.min(n, MAX_STDIN_BYTES - out.size()));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out.toByteArray();
+    }
+
+    private static void writeFrame(DataOutputStream out, byte[] data) throws java.io.IOException {
+        out.writeInt(data.length);
+        out.write(data);
+    }
+
+    private static byte[] readFrame(DataInputStream in, int max) throws java.io.IOException {
+        int length = in.readInt();
+        if (length < 0 || length > max) throw new java.io.IOException("bad frame length: " + length);
+        byte[] data = new byte[length];
+        in.readFully(data);
+        return data;
+    }
+
+    private static int socketExecute(String pkg, String[] argv, byte[] stdin, boolean printOutput) {
         int exit = 127;
         try (LocalSocket socket = new LocalSocket()) {
             socket.connect(new LocalSocketAddress(
                     VirtualShizukuProcessService.SOCKET_NAME,
                     LocalSocketAddress.Namespace.ABSTRACT));
-            OutputStream out = socket.getOutputStream();
-            out.write((pkg + "\n").getBytes(StandardCharsets.UTF_8));
-            out.write((command + "\n").getBytes(StandardCharsets.UTF_8));
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            writeFrame(out, pkg.getBytes(StandardCharsets.UTF_8));
+            String cwd = System.getProperty("user.dir");
+            if (cwd == null) cwd = new File("").getAbsolutePath();
+            writeFrame(out, cwd.getBytes(StandardCharsets.UTF_8));
+            out.writeInt(argv.length);
+            for (String arg : argv) {
+                writeFrame(out, (arg != null ? arg : "").getBytes(StandardCharsets.UTF_8));
+            }
+            writeFrame(out, stdin != null ? stdin : new byte[0]);
             out.flush();
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.startsWith("__VSHIZUKU_EXIT__")) {
-                    exit = Integer.parseInt(line.substring("__VSHIZUKU_EXIT__".length()));
-                } else if (printOutput) {
-                    System.out.println(line);
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            byte[] stdout = readFrame(in, 64 * 1024 * 1024);
+            byte[] stderr = readFrame(in, 64 * 1024 * 1024);
+            exit = in.readInt();
+            if (printOutput) {
+                if (stdout.length > 0) {
+                    System.out.write(stdout, 0, stdout.length);
+                    System.out.flush();
+                }
+                if (stderr.length > 0) {
+                    System.err.write(stderr, 0, stderr.length);
+                    System.err.flush();
                 }
             }
         } catch (Throwable t) {
@@ -83,6 +174,7 @@ public final class ShimMain {
     private static int runLogcat(String[] args, File dir) {
         boolean dump = false;
         boolean withUid = false, withEpoch = false;
+        boolean brief = false;
         int tail = -1;
         long startTime = -1;
         Set<String> tags = new HashSet<>();
@@ -108,7 +200,10 @@ public final class ShimMain {
                 String fmt = args[++i];
                 if ("uid".equals(fmt)) withUid = true;
                 else if ("epoch".equals(fmt)) withEpoch = true;
-                else if ("threadtime".equals(fmt)) { withUid = false; withEpoch = false; }
+                else if ("brief".equals(fmt)) brief = true;
+                else if ("threadtime".equals(fmt)) {
+                    withUid = false; withEpoch = false; brief = false;
+                }
                 continue;
             }
         }
@@ -125,7 +220,7 @@ public final class ShimMain {
                 while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
                 for (String line : new String(buf.toByteArray(), StandardCharsets.UTF_8).split("\n")) {
                     if (line.isEmpty()) continue;
-                    String out = formatLine(line, withUid, withEpoch, startTime, tags,
+                    String out = formatLine(line, withUid, withEpoch, brief, startTime, tags,
                             pidFilter, packageFilter);
                     if (out == null) continue;
                     if (ring == null) {
@@ -163,7 +258,7 @@ public final class ShimMain {
                     if (n > 0) {
                         pos += n;
                         pending.write(chunk, 0, n);
-                        emitCompleteLines(pending, withUid, withEpoch, startTime, tags,
+                        emitCompleteLines(pending, withUid, withEpoch, brief, startTime, tags,
                                 pidFilter, packageFilter);
                     }
                     continue;
@@ -182,7 +277,7 @@ public final class ShimMain {
     }
 
     private static void emitCompleteLines(ByteArrayOutputStream pending, boolean withUid,
-                                          boolean withEpoch, long startTime, Set<String> tags,
+                                          boolean withEpoch, boolean brief, long startTime, Set<String> tags,
                                           String pidFilter, String packageFilter) {
         byte[] data = pending.toByteArray();
         int start = 0;
@@ -190,7 +285,7 @@ public final class ShimMain {
             if (data[i] != '\n') continue;
             String line = new String(data, start, i - start, StandardCharsets.UTF_8);
             start = i + 1;
-            String out = formatLine(line, withUid, withEpoch, startTime, tags,
+            String out = formatLine(line, withUid, withEpoch, brief, startTime, tags,
                     pidFilter, packageFilter);
             if (out != null) System.out.println(out);
         }
@@ -199,19 +294,20 @@ public final class ShimMain {
         System.out.flush();
     }
 
-    private static String formatLine(String line, boolean withUid, boolean withEpoch,
+    private static String formatLine(String line, boolean withUid, boolean withEpoch, boolean brief,
                                      long startTime, Set<String> tags, String pidFilter,
                                      String packageFilter) {
         LogcatFormat.Entry entry = LogcatFormat.parseLine(line);
         if (entry == null) {
-            if (withUid || withEpoch) return null;
+            if (withUid || withEpoch || brief) return null;
             return line;
         }
         if (startTime >= 0 && entry.epochMillis < startTime) return null;
         if (!tags.isEmpty() && !tags.contains(entry.tag)) return null;
         if (pidFilter != null && !pidFilter.equals(entry.pid)) return null;
         if (packageFilter != null && !packageFilter.equals(entry.pkg)) return null;
-        return LogcatFormat.format(entry, withUid, withEpoch);
+        return brief ? LogcatFormat.formatBrief(entry)
+                : LogcatFormat.format(entry, withUid, withEpoch);
     }
 
     private static long parseEpoch(String value) {

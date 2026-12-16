@@ -10,6 +10,7 @@
 #include <Hook/VMClassLoaderHook.h>
 #include <Hook/UnixFileSystemHook.h>
 #include <Hook/LibcFileHook.h>
+#include <Hook/ProcessExecHook.h>
 #include <Hook/FileSystemHook.h>
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
@@ -133,6 +134,11 @@ void enableIO(JNIEnv *env, jclass clazz) {
     nativeHook(env);
 }
 
+void hookProcessExec(JNIEnv *env, jclass clazz) {
+    ALOGD("set hookProcessExec");
+    ProcessExecHook::init(env);
+}
+
 bool disableHiddenApi(JNIEnv *env, jclass clazz) {
     ALOGD("set disableHiddenApi");
     if(!disable_hidden_api(env)){
@@ -157,6 +163,7 @@ static JNINativeMethod gMethods[] = {
         {"hideXposed", "()V",                                     (void *) hideXposed},
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
         {"enableIO",   "()V",                                     (void *) enableIO},
+        {"hookProcessExec", "()V",                                (void *) hookProcessExec},
         {"init",       "(I)V",                                    (void *) init},
         {"setSpoofedProperties", "([Ljava/lang/String;[Ljava/lang/String;)V",
                                                                     (void *) set_spoofed_properties},

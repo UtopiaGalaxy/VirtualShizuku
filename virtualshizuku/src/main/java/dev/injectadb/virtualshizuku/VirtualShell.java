@@ -5,6 +5,7 @@ import dev.injectadb.api.PolicyEngine;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualContainer;
 
+import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,8 @@ public final class VirtualShell {
     private final Map<String, String> deviceConfig = new HashMap<>();
     private final VirtualFileCommands files;
     private boolean lockscreenDisabled;
+    private int batteryLevel = 50;
+    private String displaySize = "1080x2400";
 
     public VirtualShell(VirtualContainer container, PolicyEngine policy, DeviceSink device) {
         this.container = container;
@@ -54,28 +57,76 @@ public final class VirtualShell {
         this.files = new VirtualFileCommands(container);
     }
 
+    /** Seed device/system properties reported by getprop and the identity commands. */
+    public void setProperty(String name, String value) {
+        if (name != null && value != null) properties.put(name, value);
+    }
+
+    /** Battery level returned by dumpsys battery, clamped to 0..100. */
+    public void setBatteryLevel(int level) {
+        if (level < 0) level = 0;
+        if (level > 100) level = 100;
+        this.batteryLevel = level;
+    }
+
+    /** Physical display size returned by wm size. */
+    public void setDisplaySize(int width, int height) {
+        if (width > 0 && height > 0) this.displaySize = width + "x" + height;
+    }
+
     public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine) {
-        StringBuilder stdout = new StringBuilder();
-        StringBuilder stderr = new StringBuilder();
+        return execute(requestingPackage, commandLine, null, null);
+    }
+
+    /**
+     * Execute a parsed argv directly (used by UserService PATH shims so
+     * quotes and regex arguments survive intact), with stdin bytes and the
+     * caller's working directory for pipelines/file-relative commands.
+     */
+    public ShellCommandHandler.ShellResult executeArgs(String requestingPackage, String[] argv) {
+        return executeArgs(requestingPackage, argv, null, null);
+    }
+
+    public ShellCommandHandler.ShellResult executeArgs(String requestingPackage, String[] argv,
+                                                       byte[] stdin, String cwd) {
+        if (argv == null || argv.length == 0) return ShellCommandHandler.ShellResult.ok("");
+        List<String> tokens = new java.util.ArrayList<>();
+        for (String arg : argv) if (arg != null) tokens.add(arg);
+        if (tokens.isEmpty()) return ShellCommandHandler.ShellResult.ok("");
+        return executeTokens(requestingPackage, tokens, stdin, cwd);
+    }
+
+    public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine,
+                                                   byte[] stdin, String cwd) {
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
         int exit = 0;
         for (String segment : ShellParser.splitSegments(commandLine)) {
-            ShellCommandHandler.ShellResult r = executeSegment(requestingPackage, segment);
-            stdout.append(r.stdout);
-            stderr.append(r.stderr);
+            List<String> tokens = ShellParser.tokenize(segment);
+            if (tokens.isEmpty()) continue;
+            ShellCommandHandler.ShellResult r =
+                    executeTokens(requestingPackage, tokens, stdin, cwd);
+            writeAll(stdout, r.stdoutBytes);
+            writeAll(stderr, r.stderrBytes);
             if (r.exitCode != 0) {
-                return new ShellCommandHandler.ShellResult(r.exitCode, stdout.toString(),
-                        stderr.toString());
+                return ShellCommandHandler.ShellResult.fromBytes(r.exitCode,
+                        stdout.toByteArray(), stderr.toByteArray());
             }
             exit = r.exitCode;
         }
-        return new ShellCommandHandler.ShellResult(exit, stdout.toString(), stderr.toString());
+        return ShellCommandHandler.ShellResult.fromBytes(exit,
+                stdout.toByteArray(), stderr.toByteArray());
     }
 
-    private ShellCommandHandler.ShellResult executeSegment(String pkg, String segment) {
-        List<String> tokens = ShellParser.tokenize(segment);
-        if (tokens.isEmpty()) return ShellCommandHandler.ShellResult.ok("");
+    private static void writeAll(ByteArrayOutputStream out, byte[] data) {
+        if (data != null && data.length > 0) out.write(data, 0, data.length);
+    }
+
+    private ShellCommandHandler.ShellResult executeTokens(String pkg, List<String> tokens,
+                                                           byte[] stdin, String cwd) {
         String cmd = tokens.get(0);
         String[] args = tokens.subList(1, tokens.size()).toArray(new String[0]);
+        String segment = dev.injectadb.api.Compat.join(" ", tokens.toArray(new String[0]));
 
         Capability cap = capabilityFor(cmd, args);
         PolicyEngine.Decision decision = policy.check(pkg, cap, segment);
@@ -94,7 +145,9 @@ public final class VirtualShell {
             case "echo": return ok(dev.injectadb.api.Compat.join(" ", args) + "\n");
             case "whoami": return ok("shell\n");
             case "id": return ok("uid=" + VIRTUAL_SHELL_UID + "(shell) gid=" + VIRTUAL_SHELL_UID
-                    + "(shell) groups=" + VIRTUAL_SHELL_UID + "(shell)\n");
+                    + "(shell) groups=" + VIRTUAL_SHELL_UID
+                    + "(shell) context=u:r:shell:s0\n");
+            case "pwd": return ok((cwd != null && !cwd.isEmpty() ? cwd : "/") + "\n");
             case "pm": return pm(pkg, args);
             case "am": return am(pkg, args);
             case "cmd": return cmd(pkg, args);
@@ -116,7 +169,7 @@ public final class VirtualShell {
             case "ime": return ime(args);
             case "screenrecord": return unsupported("screenrecord");
             case "wm": return ok(args.length > 0 && args[0].equals("size")
-                    ? "Physical size: 1080x2400\n" : "");
+                    ? "Physical size: " + displaySize + "\n" : "");
             case "svc": return unsupported("svc " + dev.injectadb.api.Compat.join(" ", args));
             case "service":
                 return ok(args.length > 0 && args[0].equals("list")
@@ -126,7 +179,7 @@ public final class VirtualShell {
                           + "3\twindow: [android.view.IWindowManager]\n"
                           + "4\tclipboard: [android.content.IClipboard]\n" : "");
             default: {
-                ShellCommandHandler.ShellResult fileResult = files.run(pkg, cmd, args);
+                ShellCommandHandler.ShellResult fileResult = files.run(pkg, cmd, args, stdin, cwd);
                 if (fileResult != null) return fileResult;
                 return unsupported(cmd);
             }
@@ -217,6 +270,7 @@ public final class VirtualShell {
         boolean clear = false;
         boolean formatUid = false;
         boolean formatEpoch = false;
+        boolean formatBrief = false;
         long startTime = -1;
         java.util.Set<String> tags = new java.util.HashSet<>();
         String pidFilter = null;
@@ -241,7 +295,10 @@ public final class VirtualShell {
                 String fmt = args[++i];
                 if (fmt.equals("uid")) formatUid = true;
                 else if (fmt.equals("epoch")) formatEpoch = true;
-                else if (fmt.equals("threadtime")) { formatUid = false; formatEpoch = false; }
+                else if (fmt.equals("brief")) formatBrief = true;
+                else if (fmt.equals("threadtime")) {
+                    formatUid = false; formatEpoch = false; formatBrief = false;
+                }
                 continue;
             }
         }
@@ -256,7 +313,8 @@ public final class VirtualShell {
                 if (pidFilter != null && !pidFilter.equals(entry.pid)) continue;
                 if (startTime >= 0 && entry.epochMillis < startTime) continue;
                 if (!tags.isEmpty() && !tags.contains(entry.tag)) continue;
-                out.append(LogcatFormat.format(entry, formatUid, formatEpoch)).append("\n");
+                out.append(formatBrief ? LogcatFormat.formatBrief(entry)
+                        : LogcatFormat.format(entry, formatUid, formatEpoch)).append("\n");
                 continue;
             }
             // Legacy threadtime line (written by older builds).
@@ -462,12 +520,23 @@ public final class VirtualShell {
         switch (args[0]) {
             case "list": {
                 StringBuilder sb = new StringBuilder();
-                for (String p : container.listVirtualPackages(pkg)) sb.append("package:").append(p).append("\n");
+                boolean hasAndroid = false;
+                for (String p : container.listVirtualPackages(pkg)) {
+                    if (p == null || p.isEmpty()) continue;
+                    if (p.equals("android")) hasAndroid = true;
+                    sb.append("package:").append(p).append("\n");
+                }
+                // The framework package always exists on a real device shell;
+                // agents routinely use it as a sanity check for pm.
+                if (!hasAndroid) sb.append("package:android\n");
                 return ok(sb.toString());
             }
             case "path": {
                 if (args.length < 2) return error("pm path: missing package\n");
                 if (!container.listVirtualPackages(pkg).contains(args[1])) {
+                    if (args[1].equals("android")) {
+                        return ok("package:/system/framework/framework-res.apk\n");
+                    }
                     return error("Package " + args[1] + " not found\n");
                 }
                 String path = container.getPackageApkPath(pkg, args[1]);
@@ -520,6 +589,7 @@ public final class VirtualShell {
     private ShellCommandHandler.ShellResult am(String pkg, String[] args) {
         if (args.length == 0) return error("am: no subcommand\n");
         switch (args[0]) {
+            case "get-current-user": return ok("0\n");
             case "start": {
                 String component = valueAfter(args, "-n");
                 if (component == null) return unsupported("am start (only -n component so far)");
@@ -660,6 +730,21 @@ public final class VirtualShell {
             }
             String top = container.topPackage();
             return ok("topResumedActivity=" + (top == null ? "null" : top) + "\n");
+        }
+        if (args.length > 0 && args[0].equals("battery")) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Current Battery Service state:\n")
+              .append("  AC powered: true\n")
+              .append("  USB powered: false\n")
+              .append("  Wireless powered: false\n")
+              .append("  status: 2\n")
+              .append("  health: 2\n")
+              .append("  present: true\n")
+              .append("  level: ").append(batteryLevel).append("\n")
+              .append("  scale: 100\n")
+              .append("  voltage: 4000\n")
+              .append("  temperature: 300\n");
+            return ok(sb.toString());
         }
         if (args.length > 0 && args[0].equals("meminfo")) {
             String target = args.length > 1 ? args[1] : null;

@@ -71,6 +71,7 @@ public final class VirtualShizukuManager {
         AgentCapabilities agent = new AgentCapabilities(
                 new RemoteDebugDeviceBridge(), policy, null);
         VirtualShell shell = new VirtualShell(container, policy, agent);
+        VirtualShellDefaults.seed(shell, appContext);
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         this.service.setRouter(new RemoteTransactRouter(policy));
         this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));

@@ -63,4 +63,9 @@ public final class LogcatFormat {
         }
         return sb.toString();
     }
+
+    /** Android's {@code logcat -v brief}: {@code I/Tag( pid): message}. */
+    public static String formatBrief(Entry e) {
+        return e.level + "/" + e.tag + "(" + e.pid + "): " + e.msg;
+    }
 }

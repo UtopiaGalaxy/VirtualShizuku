@@ -43,6 +43,7 @@ Utils/AntiDetection.cpp \
 Hook/VMClassLoaderHook.cpp \
 Hook/UnixFileSystemHook.cpp \
 Hook/LibcFileHook.cpp \
+Hook/ProcessExecHook.cpp \
 Hook/BinderHook.cpp \
 Hook/BaseHook.cpp \
 JniHook/JniHook.cpp

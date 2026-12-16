@@ -30,6 +30,14 @@ public class NativeCore {
 
     public static native void enableIO();
 
+    /**
+     * Route child processes started from this process through the
+     * VirtualShizuku shell shims, keeping virtual paths and the caller's
+     * PATH/env/cwd intact. Only installed by the dedicated :vshizuku
+     * UserService host process.
+     */
+    public static native void hookProcessExec();
+
     public static native void addIORule(String targetPath, String relocatePath);
 
     public static native void hideXposed();
