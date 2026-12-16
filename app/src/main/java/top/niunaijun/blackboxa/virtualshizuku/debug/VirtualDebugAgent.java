@@ -74,6 +74,20 @@ public final class VirtualDebugAgent {
                         new File(BEnvironment.getSystemDir(), "debug_logs"));
             } catch (Throwable ignored) {
             }
+            try {
+                String nativeDir = application.getApplicationInfo().nativeLibraryDir;
+                if (nativeDir != null) {
+                    File[] libs = new File(nativeDir).listFiles();
+                    if (libs != null) {
+                        for (File lib : libs) {
+                            if (lib.isFile() && lib.getName().endsWith(".so")) {
+                                lib.setExecutable(true, false);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
             sSocketName = "virtualshizuku-debug-" + Integer.toHexString(packageName.hashCode())
                     + "-" + Process.myPid();
             try {

@@ -73,6 +73,27 @@ HOOK_JNI(jlong, getSpace0, JNIEnv *env, jobject obj, jobject file, jint t) {
 }
 
 
+// NIO's UnixCopyFile.move stat()s both paths before calling rename0. Those
+// stat/lstat calls also bypass java.io and operate on raw native-buffer
+// addresses, so both must be redirected or Files.move fails before rename.
+HOOK_JNI(void, nioStat0, JNIEnv *env, jclass clazz, jlong path, jobject attrs) {
+    const char *p = reinterpret_cast<const char *>(static_cast<uintptr_t>(path));
+    if (p == nullptr) { orig_nioStat0(env, clazz, path, attrs); return; }
+    const char *rp = IO::redirectPath(p);
+    orig_nioStat0(env, clazz,
+                  static_cast<jlong>(reinterpret_cast<uintptr_t>(rp)), attrs);
+    if (rp != p) free((void *) rp);
+}
+
+HOOK_JNI(void, nioLstat0, JNIEnv *env, jclass clazz, jlong path, jobject attrs) {
+    const char *p = reinterpret_cast<const char *>(static_cast<uintptr_t>(path));
+    if (p == nullptr) { orig_nioLstat0(env, clazz, path, attrs); return; }
+    const char *rp = IO::redirectPath(p);
+    orig_nioLstat0(env, clazz,
+                   static_cast<jlong>(reinterpret_cast<uintptr_t>(rp)), attrs);
+    if (rp != p) free((void *) rp);
+}
+
 // java.nio.file.Files.move (and DataStore's atomicMoveTo) bypasses
 // java.io.File.rename and calls sun.nio.fs.UnixNativeDispatcher.rename0 with
 // raw native-buffer addresses. Redirect those paths too, otherwise DataStore
@@ -202,6 +223,22 @@ void UnixFileSystemHook::init(JNIEnv *env) {
                             (void **) (&orig_nioRename0), true);
     } catch (...) {
         ALOGD("UnixFileSystemHook: Failed to hook UnixNativeDispatcher.rename0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, "sun/nio/fs/UnixNativeDispatcher", "stat0",
+                            "(JLsun/nio/fs/UnixFileAttributes;)V",
+                            (void *) new_nioStat0, (void **) (&orig_nioStat0), true);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook UnixNativeDispatcher.stat0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, "sun/nio/fs/UnixNativeDispatcher", "lstat0",
+                            "(JLsun/nio/fs/UnixFileAttributes;)V",
+                            (void *) new_nioLstat0, (void **) (&orig_nioLstat0), true);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook UnixNativeDispatcher.lstat0, continuing without it");
     }
 
     try {

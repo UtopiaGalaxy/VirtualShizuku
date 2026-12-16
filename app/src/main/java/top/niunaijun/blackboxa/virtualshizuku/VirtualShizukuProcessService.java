@@ -205,6 +205,24 @@ public class VirtualShizukuProcessService extends Service {
         }
     }
 
+    private static void makeNativeLibsExecutable(String dir) {
+        if (dir == null || dir.isEmpty()) return;
+        try {
+            File nativeDir = new File(dir);
+            File[] children = nativeDir.listFiles();
+            if (children == null) return;
+            for (File f : children) {
+                if (f.isFile() && f.getName().endsWith(".so")) {
+                    // Existing virtual installs were extracted by older
+                    // builds without the execute bit. Native helpers such
+                    // as GKD's libprivkitstarter.so are exec'd directly.
+                    f.setExecutable(true, false);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private IBinder startUserService(Bundle args) {
         String pkg = args.getString("package");
         String className = args.getString("class");
@@ -227,6 +245,7 @@ public class VirtualShizukuProcessService extends Service {
                 Log.w(TAG, "no application info for " + pkg);
                 return null;
             }
+            makeNativeLibsExecutable(info.nativeLibraryDir);
             File optimized = new File(getCodeCacheDir(), "vshizuku-" + pkg);
             optimized.mkdirs();
             // Keep host app classes out of this loader. The default parent

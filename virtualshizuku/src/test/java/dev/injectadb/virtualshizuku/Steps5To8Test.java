@@ -80,7 +80,7 @@ public final class Steps5To8Test {
         check("input tap out of bounds", shell.execute("x", "input tap 9999 20").exitCode != 0);
         check("input keyevent name", shell.execute("x", "input keyevent KEYCODE_BACK").exitCode == 0
                 && log.contains("key:4"));
-        check("screencap via agent", shell.execute("x", "screencap /sdcard/a.png").stdout.contains("3 bytes"));
+        check("screencap via agent", shell.execute("x", "screencap").stdout.contains("3 bytes"));
         check("uiautomator via agent", shell.execute("x", "uiautomator dump").stdout.contains("hierarchy"));
 
         // Step 6 router

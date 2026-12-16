@@ -3,6 +3,7 @@ package top.niunaijun.blackbox.fake.service;
 import android.content.ComponentName;
 import android.content.Context;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 import black.android.app.admin.BRIDevicePolicyManagerStub;
@@ -31,6 +32,49 @@ public class IDevicePolicyManagerProxy extends BinderInvocationStub {
     @Override
     public boolean isBadEnv() {
         return false;
+    }
+
+    private static boolean hasVirtualOwner() {
+        return top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                .getDeviceOwnerComponent() != null
+                || top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                .getProfileOwnerComponent() != null;
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        try {
+            return super.invoke(proxy, method, args);
+        } catch (Throwable e) {
+            Throwable cause = e;
+            if (e instanceof InvocationTargetException && e.getCause() != null) {
+                cause = e.getCause();
+            }
+            // The host DevicePolicyManagerService only recognizes its own
+            // real device/profile owners. A virtual owner running inside the
+            // container is not an admin there, so owner-checked getters and
+            // no-op setters throw SecurityException. When the container has
+            // a virtual owner, return the type's neutral value instead of
+            // letting host policy state crash the virtual app.
+            if (cause instanceof SecurityException && hasVirtualOwner()) {
+                return neutralValue(method.getReturnType());
+            }
+            if (e instanceof InvocationTargetException) throw cause;
+            throw e;
+        }
+    }
+
+    private static Object neutralValue(Class<?> type) {
+        if (!type.isPrimitive() || type == void.class) return null;
+        if (type == boolean.class) return false;
+        if (type == char.class) return (char) 0;
+        if (type == byte.class) return (byte) 0;
+        if (type == short.class) return (short) 0;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        return null;
     }
 
     @ProxyMethod("getStorageEncryptionStatus")
