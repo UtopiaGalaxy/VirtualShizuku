@@ -44,3 +44,5 @@
 }
 -keep class moe.shizuku.api.BinderContainer { *; }
 -keep class dev.injectadb.** { *; }
+
+-keep class top.niunaijun.blackboxa.virtualshizuku.** { *; }

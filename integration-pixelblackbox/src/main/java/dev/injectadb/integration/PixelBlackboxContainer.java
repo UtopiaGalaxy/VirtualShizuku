@@ -132,6 +132,45 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     }
 
     @Override
+    public boolean setDeviceOwner(String requestingPackage, String component) {
+        try {
+            Class<?> store = Class.forName(
+                    "top.niunaijun.blackbox.utils.VirtualDevicePolicyStore");
+            Object r = store.getMethod("setDeviceOwner", String.class)
+                    .invoke(null, component);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean setProfileOwner(String requestingPackage, String component) {
+        try {
+            Class<?> store = Class.forName(
+                    "top.niunaijun.blackbox.utils.VirtualDevicePolicyStore");
+            Object r = store.getMethod("setProfileOwner", String.class)
+                    .invoke(null, component);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean setAdminActive(String requestingPackage, String component, boolean active) {
+        try {
+            Class<?> store = Class.forName(
+                    "top.niunaijun.blackbox.utils.VirtualDevicePolicyStore");
+            Object r = store.getMethod("setAdminActive", String.class, boolean.class)
+                    .invoke(null, component, active);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
     public boolean setPackageHidden(String requestingPackage, String targetPackage, boolean hidden) {
         // No public container API for the hidden flag yet; never fake it.
         return false;

@@ -7,6 +7,7 @@
 #import "JniHook/JniHook.h"
 #include "BaseHook.h"
 #include "../BoxCore.h"
+#include <cstdint>
 
 
 HOOK_JNI(jstring, canonicalize0, JNIEnv *env, jobject obj, jstring path) {
@@ -71,6 +72,27 @@ HOOK_JNI(jlong, getSpace0, JNIEnv *env, jobject obj, jobject file, jint t) {
     return orig_getSpace0(env, obj, redirect, t);
 }
 
+
+// java.nio.file.Files.move (and DataStore's atomicMoveTo) bypasses
+// java.io.File.rename and calls sun.nio.fs.UnixNativeDispatcher.rename0 with
+// raw native-buffer addresses. Redirect those paths too, otherwise DataStore
+// writes the .tmp file through FileOutputStream but the move targets the
+// unredirected virtual path.
+HOOK_JNI(void, nioRename0, JNIEnv *env, jclass clazz, jlong src, jlong dst) {
+    const char *s = reinterpret_cast<const char *>(static_cast<uintptr_t>(src));
+    const char *d = reinterpret_cast<const char *>(static_cast<uintptr_t>(dst));
+    if (s == nullptr || d == nullptr) {
+        orig_nioRename0(env, clazz, src, dst);
+        return;
+    }
+    const char *rs = IO::redirectPath(s);
+    const char *rd = IO::redirectPath(d);
+    orig_nioRename0(env, clazz,
+                    static_cast<jlong>(reinterpret_cast<uintptr_t>(rs)),
+                    static_cast<jlong>(reinterpret_cast<uintptr_t>(rd)));
+    if (rs != s) free((void *) rs);
+    if (rd != d) free((void *) rd);
+}
 
 void UnixFileSystemHook::init(JNIEnv *env) {
     const char *className = "java/io/UnixFileSystem";
@@ -158,6 +180,14 @@ void UnixFileSystemHook::init(JNIEnv *env) {
                             (void **) (&orig_getBooleanAttributes0), false);
     } catch (...) {
         ALOGD("UnixFileSystemHook: Failed to hook getBooleanAttributes0, continuing without it");
+    }
+
+    try {
+        JniHook::HookJniFun(env, "sun/nio/fs/UnixNativeDispatcher", "rename0", "(JJ)V",
+                            (void *) new_nioRename0,
+                            (void **) (&orig_nioRename0), true);
+    } catch (...) {
+        ALOGD("UnixFileSystemHook: Failed to hook UnixNativeDispatcher.rename0, continuing without it");
     }
 
     // On Android 6+, File.canRead/canWrite/canExecute, length(), delete() and

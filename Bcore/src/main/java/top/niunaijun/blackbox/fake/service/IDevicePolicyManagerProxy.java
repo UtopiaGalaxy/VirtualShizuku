@@ -48,7 +48,10 @@ public class IDevicePolicyManagerProxy extends BinderInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return new ComponentName("", "");
+            ComponentName c = top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                    .toComponentName(top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                            .getDeviceOwnerComponent());
+            return c != null ? c : new ComponentName("", "");
         }
     }
 
@@ -57,7 +60,11 @@ public class IDevicePolicyManagerProxy extends BinderInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return "BlackBox";
+            String owner = top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                    .getDeviceOwnerComponent();
+            return owner != null
+                    ? top.niunaijun.blackbox.utils.VirtualDevicePolicyStore.packageOf(owner)
+                    : "BlackBox";
         }
     }
 
@@ -66,7 +73,58 @@ public class IDevicePolicyManagerProxy extends BinderInvocationStub {
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return "BlackBox";
+            String owner = top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                    .getProfileOwnerComponent();
+            return owner != null
+                    ? top.niunaijun.blackbox.utils.VirtualDevicePolicyStore.packageOf(owner)
+                    : "BlackBox";
+        }
+    }
+
+    @ProxyMethod("isDeviceOwnerApp")
+    public static class isDeviceOwnerApp extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String pkg = args.length > 0 && args[0] instanceof String ? (String) args[0] : null;
+            return top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                    .isDeviceOwnerPackage(pkg);
+        }
+    }
+
+    @ProxyMethod("isProfileOwnerApp")
+    public static class isProfileOwnerApp extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String pkg = args.length > 0 && args[0] instanceof String ? (String) args[0] : null;
+            return top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                    .isProfileOwnerPackage(pkg);
+        }
+    }
+
+    @ProxyMethod("isAdminActive")
+    public static class isAdminActive extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args.length > 0 && args[0] instanceof ComponentName) {
+                ComponentName c = (ComponentName) args[0];
+                return top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                        .isAdminActive(c.flattenToString());
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("getActiveAdmins")
+    public static class getActiveAdmins extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            java.util.List<ComponentName> list = new java.util.ArrayList<>();
+            for (String owner : top.niunaijun.blackbox.utils.VirtualDevicePolicyStore
+                    .getActiveAdmins()) {
+                ComponentName c = ComponentName.unflattenFromString(owner);
+                if (c != null) list.add(c);
+            }
+            return list;
         }
     }
 

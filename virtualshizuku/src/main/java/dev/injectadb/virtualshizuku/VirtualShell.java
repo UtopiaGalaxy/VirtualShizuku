@@ -92,6 +92,7 @@ public final class VirtualShell {
             case "uiautomator": return device != null ? device.uiDump(args) : unsupported(cmd);
             case "dumpsys": return dumpsys(pkg, args);
             case "appops": return appops(pkg, args);
+            case "dpm": return dpm(pkg, args);
             case "wm": return ok(args.length > 0 && args[0].equals("size")
                     ? "Physical size: 1080x2400\n" : "");
             case "svc": return unsupported("svc " + dev.injectadb.api.Compat.join(" ", args));
@@ -104,6 +105,51 @@ public final class VirtualShell {
                           + "4\tclipboard: [android.content.IClipboard]\n" : "");
             default: return unsupported(cmd);
         }
+    }
+
+    private ShellCommandHandler.ShellResult dpm(String pkg, String[] args) {
+        int i = 0;
+        // dpm supports "--user N" before the subcommand.
+        while (i < args.length && args[i].startsWith("--")) {
+            if (args[i].equals("--user") || args[i].equals("-u")) i += 2;
+            else i++;
+        }
+        if (i >= args.length) return error("Usage: dpm <command>\n");
+        String sub = args[i];
+        switch (sub) {
+            case "set-device-owner":
+            case "set-profile-owner": {
+                if (i + 1 >= args.length) return error("Error: no component specified\n");
+                String component = args[i + 1];
+                String ownerPkg = componentOwnerPackage(component);
+                if (ownerPkg == null || !container.listVirtualPackages(pkg).contains(ownerPkg)) {
+                    return error("Error: package " + ownerPkg + " is not installed in container\n");
+                }
+                boolean ok = sub.equals("set-device-owner")
+                        ? container.setDeviceOwner(pkg, component)
+                        : container.setProfileOwner(pkg, component);
+                return ok ? ok("Success: " + (sub.equals("set-device-owner")
+                        ? "Device owner set to package " : "Profile owner set to package ")
+                        + ownerPkg + "\nActive admin set to component " + component + "\n")
+                        : error("Error: failed to set owner\n");
+            }
+            case "set-active-admin":
+            case "remove-active-admin": {
+                if (i + 1 >= args.length) return error("Error: no component specified\n");
+                String component = args[i + 1];
+                boolean ok = container.setAdminActive(pkg, component,
+                        sub.equals("set-active-admin"));
+                return ok ? ok("Success\n") : error("Error: failed to change admin\n");
+            }
+            default:
+                return error("Error: dpm " + sub + " is not supported in VirtualShizuku\n");
+        }
+    }
+
+    private static String componentOwnerPackage(String component) {
+        if (component == null) return null;
+        int slash = component.indexOf('/');
+        return slash > 0 ? component.substring(0, slash) : null;
     }
 
     private Capability capabilityFor(String cmd, String[] args) {

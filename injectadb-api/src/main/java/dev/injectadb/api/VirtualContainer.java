@@ -60,4 +60,13 @@ public interface VirtualContainer {
                                  String serviceClass) { return false; }
 
     default boolean sendBroadcast(String requestingPackage, String action) { return false; }
+
+    /** Virtual device-policy state used by the dpm shell command. */
+    default boolean setDeviceOwner(String requestingPackage, String component) { return false; }
+
+    default boolean setProfileOwner(String requestingPackage, String component) { return false; }
+
+    default boolean setAdminActive(String requestingPackage, String component, boolean active) {
+        return false;
+    }
 }

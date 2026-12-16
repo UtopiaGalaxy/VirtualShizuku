@@ -64,11 +64,31 @@ public class VirtualShizukuProcessService extends Service {
             if (code == TX_DESTROY_USER_SERVICE) {
                 data.enforceInterface("dev.injectadb.VirtualShizukuProcess");
                 Bundle args = data.readInt() != 0 ? Bundle.CREATOR.createFromParcel(data) : null;
-                if (args != null) {
-                    Object existing = running.remove(key(args));
-                    if (existing instanceof IBinder) destroyUserService((IBinder) existing);
-                }
+                Object existing = args != null ? running.remove(key(args)) : null;
+                // Reply first: a UserService destroy() often calls
+                // exitProcess(), which would otherwise kill this shared
+                // process before the caller receives the reply.
                 reply.writeNoException();
+                if (existing instanceof IBinder) {
+                    final IBinder serviceBinder = (IBinder) existing;
+                    Thread destroyThread = new Thread(() -> {
+                        try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+                        synchronized (running) {
+                            if (!running.isEmpty()) {
+                                // Shizuku gives each UserService its own
+                                // process, so destroy()/exitProcess() there
+                                // cannot kill another app's service. Here
+                                // all services share :vshizuku; only deliver
+                                // destroy when nothing else is running.
+                                Log.i(TAG, "skip UserService destroy: another service is active");
+                                return;
+                            }
+                            destroyUserService(serviceBinder);
+                        }
+                    }, "vshizuku-destroy");
+                    destroyThread.setDaemon(true);
+                    destroyThread.start();
+                }
                 return true;
             }
             return super.onTransact(code, data, reply, flags);
@@ -106,7 +126,7 @@ public class VirtualShizukuProcessService extends Service {
             File dir = new File(getFilesDir(), "vshizuku-bin");
             dir.mkdirs();
             String apk = getApplicationInfo().sourceDir;
-            String[] commands = {"dumpsys", "pm", "am", "cmd", "settings", "appops",
+            String[] commands = {"dumpsys", "pm", "am", "cmd", "dpm", "settings", "appops",
                     "input", "screencap", "getprop", "setprop", "service", "wm", "svc"};
             for (String cmd : commands) {
                 File shim = new File(dir, cmd);
@@ -225,7 +245,11 @@ public class VirtualShizukuProcessService extends Service {
             else if (instance instanceof android.os.IInterface) {
                 serviceBinder = ((android.os.IInterface) instance).asBinder();
             }
-            if (serviceBinder != null) running.put(key(args), serviceBinder);
+            if (serviceBinder != null) {
+                synchronized (running) {
+                    running.put(key(args), serviceBinder);
+                }
+            }
             Log.i(TAG, "addUserService " + pkg + " " + className + " in dedicated process -> "
                     + (serviceBinder != null ? "started" : "no binder"));
             return serviceBinder;

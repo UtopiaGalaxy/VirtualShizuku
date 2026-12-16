@@ -323,8 +323,13 @@ public final class VirtualShizukuManager {
 
             @Override public void destroy(UserServiceRegistry.Args args, Object binder) {
                 Log.i(TAG, "removeUserService " + args.packageName + " " + args.className);
-                android.os.IBinder process = bindProcessService();
-                if (process == null) return;
+                android.os.IBinder process = processBinder;
+                if (process == null || !process.isBinderAlive()) {
+                    // Process already died (for example because another
+                    // UserService called exitProcess). Do not cold-start a
+                    // new dedicated process just to destroy a dead service.
+                    return;
+                }
                 android.os.Parcel data = android.os.Parcel.obtain();
                 android.os.Parcel reply = android.os.Parcel.obtain();
                 try {

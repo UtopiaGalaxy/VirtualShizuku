@@ -37,6 +37,9 @@ public final class Steps5To8Test {
             public String getAppOps(String p, String t) { return "CAMERA: allow\n"; }
             public boolean uninstallPackage(String p, String t) { log.add("uninstall:" + t); return true; }
             public boolean clearPackageData(String p, String t) { log.add("clear:" + t); return false; }
+            public boolean setDeviceOwner(String p, String c) { log.add("deviceOwner:" + c); return true; }
+            public boolean setProfileOwner(String p, String c) { log.add("profileOwner:" + c); return true; }
+            public boolean setAdminActive(String p, String c, boolean a) { log.add("admin:" + c + ":" + a); return true; }
         };
         PolicyEngine allowAll = new PolicyEngine() {
             public Decision check(String p, Capability c, String d) { return Decision.ALLOW; }
@@ -65,6 +68,12 @@ public final class Steps5To8Test {
         check("pm uninstall", shell.execute("x", "pm uninstall com.example.a").stdout.contains("Success"));
         check("pm clear does not fake success via force-stop",
                 shell.execute("x", "pm clear com.example.a").exitCode != 0);
+        check("dpm set-device-owner virtual",
+                shell.execute("x", "dpm set-device-owner com.example.a/.Admin")
+                        .stdout.contains("Device owner set")
+                        && log.contains("deviceOwner:com.example.a/.Admin"));
+        check("dpm unsupported reports error",
+                shell.execute("x", "dpm get-device-owner").exitCode != 0);
         check("settings list", shell.execute("x", "settings put secure foo bar").exitCode == 0
                 && shell.execute("x", "settings list secure").stdout.contains("foo=bar"));
         check("input tap bounds ok", shell.execute("x", "input tap 10 20").exitCode == 0);

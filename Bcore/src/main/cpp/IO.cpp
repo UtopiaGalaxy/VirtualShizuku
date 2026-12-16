@@ -71,12 +71,30 @@ const char *IO::redirectPath(const char *__path) {
         return "/dev/null";
     }
 
-    list<IO::RelocateInfo>::iterator iterator;
-    for (iterator = relocate_rule.begin(); iterator != relocate_rule.end(); ++iterator) {
-        IO::RelocateInfo info = *iterator;
-        if (strstr(__path, info.targetPath) && !strstr(__path, "/blackbox/")) {
-            char *ret = replace(__path, info.targetPath, info.relocatePath);
-            
+    // If the path is already under a redirected root, leave it alone. This
+    // must be checked first and against every rule: a path can legitimately
+    // contain the /blackbox/ marker and still be a real engine path (e.g.
+    // AndroidX ProcessLock joins another already-redirected absolute path
+    // under its cache dir).
+    for (auto &rule : relocate_rule) {
+        size_t rlen = strlen(rule.relocatePath);
+        if (strncmp(__path, rule.relocatePath, rlen) == 0 &&
+            (__path[rlen] == '\0' || __path[rlen] == '/')) {
+            return __path;
+        }
+    }
+    for (auto &rule : relocate_rule) {
+        const char *pos = strstr(__path, rule.targetPath);
+        if (pos != nullptr) {
+            size_t prefixLen = (size_t) (pos - __path);
+            size_t tlen = strlen(rule.targetPath);
+            size_t rlen = strlen(rule.relocatePath);
+            size_t restLen = strlen(pos + tlen);
+            char *ret = (char *) malloc(prefixLen + rlen + restLen + 1);
+            if (ret == nullptr) return __path;
+            memcpy(ret, __path, prefixLen);
+            memcpy(ret + prefixLen, rule.relocatePath, rlen);
+            memcpy(ret + prefixLen + rlen, pos + tlen, restLen + 1);
             return ret;
         }
     }

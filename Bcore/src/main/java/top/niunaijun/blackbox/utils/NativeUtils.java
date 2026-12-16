@@ -71,12 +71,17 @@ public class NativeUtils {
 
             File libFile = new File(nativeLibDir, libName);
             if (libFile.exists() && libFile.length() == entry.getSize()) {
+                // Older installs skipped chmod. Some apps (priv-kit) execute
+                // a native helper directly from nativeLibraryDir, so the
+                // file must be executable even when the bytes are current.
+                libFile.setExecutable(true, false);
                 Log.d(TAG, libName + " skip copy");
                 continue;
             }
             FileOutputStream fos = new FileOutputStream(libFile);
             Log.d(TAG, "copy so " + entry.getName() + " of " + cpuArch);
             copySo(buffer, zipfile.getInputStream(entry), fos);
+            libFile.setExecutable(true, false);
         }
 
         if (!findLib) {
