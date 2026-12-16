@@ -127,7 +127,8 @@ public class VirtualShizukuProcessService extends Service {
             dir.mkdirs();
             String apk = getApplicationInfo().sourceDir;
             String[] commands = {"dumpsys", "pm", "am", "cmd", "dpm", "settings", "appops",
-                    "input", "screencap", "getprop", "setprop", "service", "wm", "svc"};
+                    "input", "screencap", "uiautomator", "getprop", "setprop",
+                    "service", "wm", "svc", "id", "whoami", "echo"};
             for (String cmd : commands) {
                 File shim = new File(dir, cmd);
                 try (FileWriter w = new FileWriter(shim)) {
