@@ -10,7 +10,9 @@ import dev.injectadb.api.ShellCommandHandler;
  */
 public final class CmdCommand implements VirtualCommand {
     private static final String[] SERVICES = {
-            "package", "activity", "appops", "input"
+            "package", "activity", "appops", "input",
+            "window", "user", "connectivity", "notification", "power",
+            "bluetooth_manager"
     };
 
     private final CommandRouter router;

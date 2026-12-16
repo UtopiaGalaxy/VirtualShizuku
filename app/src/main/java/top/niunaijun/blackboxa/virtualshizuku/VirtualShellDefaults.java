@@ -1,6 +1,8 @@
 package top.niunaijun.blackboxa.virtualshizuku;
 
 import android.content.Context;
+import android.content.pm.FeatureInfo;
+import android.content.pm.PackageManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.util.DisplayMetrics;
@@ -36,7 +38,23 @@ final class VirtualShellDefaults {
         try {
             if (context != null) {
                 DisplayMetrics dm = context.getResources().getDisplayMetrics();
-                if (dm != null) shell.setDisplaySize(dm.widthPixels, dm.heightPixels);
+                if (dm != null) {
+                    shell.setDisplaySize(dm.widthPixels, dm.heightPixels);
+                    shell.setDisplayDensity(dm.densityDpi);
+                }
+                PackageManager pm = context.getPackageManager();
+                if (pm != null) {
+                    java.util.List<String> features = new java.util.ArrayList<>();
+                    FeatureInfo[] infos = pm.getSystemAvailableFeatures();
+                    if (infos != null) {
+                        for (FeatureInfo info : infos) {
+                            if (info != null && info.name != null && !info.name.isEmpty()) {
+                                features.add(info.name);
+                            }
+                        }
+                    }
+                    shell.setFeatures(features);
+                }
             }
         } catch (Throwable ignored) {
         }

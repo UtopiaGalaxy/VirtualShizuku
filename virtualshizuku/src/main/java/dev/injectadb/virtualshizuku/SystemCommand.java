@@ -2,15 +2,18 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
 import java.util.List;
 import java.util.Map;
 
 /** Small, state-only system commands plus wm/getprop/setprop/service. */
 public final class SystemCommand implements VirtualCommand {
+    private final VirtualSystemServices services;
     private final VirtualDeviceState state;
 
-    public SystemCommand(VirtualDeviceState state) {
+    public SystemCommand(VirtualSystemServices services, VirtualDeviceState state) {
+        this.services = services;
         this.state = state;
     }
 
@@ -42,9 +45,7 @@ public final class SystemCommand implements VirtualCommand {
         if ("setprop".equals(cmd)) return setprop(context);
         if ("wm".equals(cmd)) return wm(context);
         if ("service".equals(cmd)) return service(context);
-        if ("svc".equals(cmd)) {
-            return unsupported("svc " + dev.injectadb.api.Compat.join(" ", context.args));
-        }
+        if ("svc".equals(cmd)) return svc(context);
         return unsupported(cmd);
     }
 
@@ -81,16 +82,50 @@ public final class SystemCommand implements VirtualCommand {
         if (pos.isEmpty()) return error("wm: no subcommand\n");
         String sub = pos.get(0);
         switch (sub) {
-            case "size":
-                return ok("Physical size: " + state.displaySize() + "\n");
-            case "density":
+            case "size": {
                 if (pos.size() > 1) {
-                    try {
-                        state.setDisplayDensity(Integer.parseInt(pos.get(1)));
-                    } catch (NumberFormatException ignored) {
+                    String value = pos.get(1);
+                    if ("reset".equals(value)) {
+                        services.display.resetOverrideSize();
+                    } else {
+                        String[] parts = value.toLowerCase().split("x", 2);
+                        try {
+                            services.display.setOverrideSize(Integer.parseInt(parts[0]),
+                                    Integer.parseInt(parts[1]));
+                        } catch (Exception e) {
+                            return error("wm size: invalid size " + value + "\n");
+                        }
                     }
                 }
-                return ok("Physical density: " + state.displayDensity() + "\n");
+                StringBuilder out = new StringBuilder("Physical size: ")
+                        .append(services.display.physicalSize()).append("\n");
+                if (services.display.overrideSize() != null) {
+                    out.append("Override size: ").append(services.display.overrideSize())
+                            .append("\n");
+                }
+                return ok(out.toString());
+            }
+            case "density": {
+                if (pos.size() > 1) {
+                    String value = pos.get(1);
+                    if ("reset".equals(value)) {
+                        services.display.resetOverrideDensity();
+                    } else {
+                        try {
+                            services.display.setOverrideDensity(Integer.parseInt(value));
+                        } catch (NumberFormatException e) {
+                            return error("wm density: invalid density " + value + "\n");
+                        }
+                    }
+                }
+                StringBuilder out = new StringBuilder("Physical density: ")
+                        .append(services.display.physicalDensity()).append("\n");
+                if (services.display.overrideDensity() != null) {
+                    out.append("Override density: ").append(services.display.overrideDensity())
+                            .append("\n");
+                }
+                return ok(out.toString());
+            }
             case "dismiss-keyguard":
                 return ok("");
             case "fix-to-user-rotation":
@@ -99,6 +134,65 @@ public final class SystemCommand implements VirtualCommand {
             default:
                 return unsupported("wm " + sub);
         }
+    }
+
+    private ShellCommandHandler.ShellResult svc(CommandContext context) {
+        ParsedArgs parsed = new OptionParser().parse(context.args);
+        List<String> pos = parsed.positionals();
+        if (pos.isEmpty() || "help".equals(pos.get(0))) {
+            return ok("svc usage: svc power stayon [true|false]\n"
+                    + "  svc wifi enable|disable\n"
+                    + "  svc data enable|disable\n"
+                    + "  svc bluetooth enable|disable\n"
+                    + "  svc nfc enable|disable\n");
+        }
+        String service = pos.get(0);
+        String action = pos.size() > 1 ? pos.get(1) : null;
+        if ("power".equals(service)) {
+            if ("stayon".equals(action)) {
+                if (pos.size() > 2) {
+                    String value = pos.get(2);
+                    if ("true".equals(value)) state.setStayOn(true);
+                    else if ("false".equals(value)) state.setStayOn(false);
+                    else if (!"usb".equals(value) && !"ac".equals(value)) {
+                        return error("svc power stayon: expected true|false|usb|ac\n");
+                    }
+                }
+                return ok("StayOn is: " + (state.stayOn() ? "true" : "false") + "\n");
+            }
+            if ("reboot".equals(action) || "shutdown".equals(action)) {
+                return unsupported("svc power " + action);
+            }
+        }
+        if ("wifi".equals(service)) return toggle("wifi", action, state.wifiEnabled(),
+                enabled -> state.setWifiEnabled(enabled));
+        if ("data".equals(service)) return toggle("data", action, state.dataEnabled(),
+                enabled -> state.setDataEnabled(enabled));
+        if ("bluetooth".equals(service)) return toggle("bluetooth", action,
+                state.bluetoothEnabled(), enabled -> state.setBluetoothEnabled(enabled));
+        if ("nfc".equals(service)) return toggle("nfc", action, state.nfcEnabled(),
+                enabled -> state.setNfcEnabled(enabled));
+        return unsupported("svc " + dev.injectadb.api.Compat.join(" ", context.args));
+    }
+
+    private interface BoolSetter {
+        void set(boolean value);
+    }
+
+    private static ShellCommandHandler.ShellResult toggle(String service, String action,
+                                                          boolean current, BoolSetter setter) {
+        if ("enable".equals(action)) {
+            setter.set(true);
+            return ok("");
+        }
+        if ("disable".equals(action)) {
+            setter.set(false);
+            return ok("");
+        }
+        if (action == null) {
+            return ok(service + " is " + (current ? "enabled" : "disabled") + "\n");
+        }
+        return error("svc " + service + ": expected enable|disable\n");
     }
 
     private ShellCommandHandler.ShellResult service(CommandContext context) {

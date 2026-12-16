@@ -29,8 +29,22 @@ external command is delivered to the `:vshizuku` service, parsed, and routed.
 
 4. **Shared virtual state** (`VirtualDeviceState.java`)
    - properties, settings, device_config, display size/density, battery,
-     lockscreen and other container-visible state live in one object;
-   - command handlers only mutate this state or call `VirtualContainer`.
+     lockscreen, connectivity toggles and features live in one object;
+   - `VirtualShell` reloads a file snapshot at command start and persists each
+     mutation under a file lock when constructed with
+     `blackbox/system/vshizuku-device-state.properties`, so the `:vshizuku`
+     UserService process and every virtual app process share settings,
+     overrides and properties across processes without holding the lock
+     across blocking commands;
+   - command handlers only mutate this state or call shared virtual services.
+
+5. **Shared virtual services** (`service/VirtualSystemServices.java`)
+   - `VirtualPackageService`, `VirtualActivityService`,
+     `VirtualSettingsService`, `VirtualAppOpsService`,
+     `VirtualDisplayService` and `VirtualPowerService` are created once per
+     shell and shared by all command handlers;
+   - future `RemoteTransactRouter` handlers should use the same instances
+     rather than talking to `VirtualContainer` directly.
 
 ## Current command handlers
 
@@ -40,10 +54,14 @@ external command is delivered to the `:vshizuku` service, parsed, and routed.
 `getprop`, `setprop`, `service`, `svc`).
 
 `cmd` reuses the same handlers for `package`, `activity`, `appops`, and
-`input`. Adding a handler to `CommandRouter` automatically exposes both its
-top-level command and its PATH shim (the dedicated process builds the shim
-list from `VirtualShell.supportedCommands()`, with file utilities and the
-explicit `screenrecord` rejection kept as legacy shims).
+`input`, and shares virtual namespaces for `window`, `user`, `connectivity`,
+`notification`, `power` and `bluetooth_manager`. `wm` supports size/density
+overrides and reset; `svc` toggles virtual wifi/data/bluetooth/nfc state; `pm`
+supports `list features`/`has-feature`. Adding a handler to `CommandRouter`
+automatically exposes both its top-level command and its PATH shim (the
+dedicated process builds the shim list from
+`VirtualShell.supportedCommands()`, with file utilities and the explicit
+`screenrecord` rejection kept as legacy shims).
 
 ## Adding coverage
 

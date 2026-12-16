@@ -2,6 +2,7 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.service.VirtualSettingsService;
 
 import java.util.List;
 import java.util.Map;
@@ -10,10 +11,10 @@ import java.util.regex.Pattern;
 
 /** {@code content} query/insert/update/delete against the virtual settings store. */
 public final class ContentCommand implements VirtualCommand {
-    private final VirtualDeviceState state;
+    private final VirtualSettingsService settings;
 
-    public ContentCommand(VirtualDeviceState state) {
-        this.state = state;
+    public ContentCommand(VirtualSettingsService settings) {
+        this.settings = settings;
     }
 
     @Override public String name() {
@@ -63,17 +64,15 @@ public final class ContentCommand implements VirtualCommand {
             StringBuilder out = new StringBuilder();
             int row = 0;
             if (name != null) {
-                String value = state.getSetting(namespace, name, null);
+                String value = settings.get(namespace, name, null);
                 if (value != null) {
                     out.append("Row: ").append(row++).append(" name=").append(name)
                             .append(", value=").append(value).append("\n");
                 }
             } else {
-                String prefix = namespace + "/";
-                for (Map.Entry<String, String> entry : state.settings().entrySet()) {
-                    if (!entry.getKey().startsWith(prefix)) continue;
+                for (Map.Entry<String, String> entry : settings.list(namespace).entrySet()) {
                     out.append("Row: ").append(row++).append(" name=")
-                            .append(entry.getKey().substring(prefix.length()))
+                            .append(entry.getKey())
                             .append(", value=").append(entry.getValue()).append("\n");
                 }
             }
@@ -89,17 +88,12 @@ public final class ContentCommand implements VirtualCommand {
             if (key == null || value == null) {
                 return error("content " + sub + ": missing name/value\n");
             }
-            state.putSetting(namespace, key, value);
+            settings.put(namespace, key, value);
             return ok(("insert".equals(sub) ? "Inserted" : "Updated") + " 1 row\n");
         }
         if ("delete".equals(sub)) {
-            if (name != null) {
-                state.removeSetting(namespace, name);
-            } else {
-                String prefix = namespace + "/";
-                java.util.Iterator<String> it = state.settings().keySet().iterator();
-                while (it.hasNext()) if (it.next().startsWith(prefix)) it.remove();
-            }
+            if (name != null) settings.delete(namespace, name);
+            else settings.deleteNamespace(namespace);
             return ok("Deleted 1 row\n");
         }
         if ("call".equals(sub) || "read".equals(sub) || "write".equals(sub)) {

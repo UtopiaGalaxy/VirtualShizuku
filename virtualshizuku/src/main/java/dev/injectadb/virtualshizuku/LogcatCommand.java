@@ -30,8 +30,8 @@ public final class LogcatCommand implements VirtualCommand {
         }
         ParsedArgs parsed = new OptionParser()
                 .value("-t", "-T", "-s", "-v", "--pid", "--package", "-e", "-f",
-                        "--user", "--tail")
-                .flag("-d", "-c", "-q", "-b", "-D")
+                        "--user", "--tail", "-b")
+                .flag("-d", "-c", "-q", "-D")
                 .parse(context.args);
         int tail = parseInt(parsed.value("-t"), 0);
         boolean clear = parsed.has("-c");

@@ -2,16 +2,16 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.service.VirtualSettingsService;
 
 import java.util.List;
-import java.util.Map;
 
 /** {@code settings} with generic option/namespace parsing. */
 public final class SettingsCommand implements VirtualCommand {
-    private final VirtualDeviceState state;
+    private final VirtualSettingsService settings;
 
-    public SettingsCommand(VirtualDeviceState state) {
-        this.state = state;
+    public SettingsCommand(VirtualSettingsService settings) {
+        this.settings = settings;
     }
 
     @Override public String name() {
@@ -34,11 +34,9 @@ public final class SettingsCommand implements VirtualCommand {
             if (pos.size() < 2) return error("settings list: missing namespace\n");
             String namespace = pos.get(1);
             StringBuilder out = new StringBuilder();
-            String prefix = namespace + "/";
-            for (Map.Entry<String, String> entry : state.settings().entrySet()) {
-                if (!entry.getKey().startsWith(prefix)) continue;
-                out.append(entry.getKey().substring(prefix.length()))
-                        .append("=").append(entry.getValue()).append("\n");
+            for (String key : settings.list(namespace).keySet()) {
+                out.append(key).append("=")
+                        .append(settings.get(namespace, key, "")).append("\n");
             }
             return ok(out.toString());
         }
@@ -49,16 +47,16 @@ public final class SettingsCommand implements VirtualCommand {
         String key = pos.get(2);
         switch (sub) {
             case "get":
-                return ok(state.getSetting(namespace, key, "null") + "\n");
+                return ok(settings.get(namespace, key, "null") + "\n");
             case "put":
                 if (pos.size() < 4) return error("settings put: missing value\n");
-                state.putSetting(namespace, key, pos.get(3));
+                settings.put(namespace, key, pos.get(3));
                 return ok("");
             case "delete":
-                state.removeSetting(namespace, key);
+                settings.delete(namespace, key);
                 return ok("");
             case "reset":
-                state.removeSetting(namespace, key);
+                settings.delete(namespace, key);
                 return ok("");
             default:
                 return unsupported("settings " + sub);

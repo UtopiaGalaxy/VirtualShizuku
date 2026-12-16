@@ -2,16 +2,16 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
-import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.virtualshizuku.service.VirtualAppOpsService;
 
 import java.util.List;
 
 /** {@code appops} and {@code cmd appops}. */
 public final class AppOpsCommand implements VirtualCommand {
-    private final VirtualContainer container;
+    private final VirtualAppOpsService appOps;
 
-    public AppOpsCommand(VirtualContainer container) {
-        this.container = container;
+    public AppOpsCommand(VirtualAppOpsService appOps) {
+        this.appOps = appOps;
     }
 
     @Override public String name() {
@@ -36,8 +36,7 @@ public final class AppOpsCommand implements VirtualCommand {
                 String target = parsed.value("--package");
                 if (target == null && pos.size() > 1) target = pos.get(1);
                 if (target == null) return error("appops get: missing package\n");
-                String ops = container.getAppOps(context.pkg, target);
-                return ok(ops != null ? ops : "No operations.\n");
+                return ok(appOps.get(context.pkg, target));
             }
             case "set": {
                 String target = parsed.value("--package");
@@ -49,7 +48,7 @@ public final class AppOpsCommand implements VirtualCommand {
                 if (target == null || op == null || mode == null) {
                     return error("appops set: usage <package> <op> <mode>\n");
                 }
-                return container.setAppOp(context.pkg, target, op, mode)
+                return appOps.set(context.pkg, target, op, mode)
                         ? ok("") : error("Failed to set appop\n");
             }
             case "reset": {

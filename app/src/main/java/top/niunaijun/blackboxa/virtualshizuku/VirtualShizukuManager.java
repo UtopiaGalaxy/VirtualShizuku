@@ -24,6 +24,8 @@ import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback;
 import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
 import top.niunaijun.blackboxa.virtualshizuku.debug.VirtualDebugAgent;
 
+import java.io.File;
+
 /**
  * Wiring between PixelBox (develop / privacy branch) and VirtualShizuku.
  *
@@ -89,7 +91,9 @@ public final class VirtualShizukuManager {
         PixelBlackboxContainer container = new PixelBlackboxContainer(BlackBoxCore.get(), 0);
         AgentCapabilities agent = new AgentCapabilities(
                 new RemoteDebugDeviceBridge(), policy, null);
-        VirtualShell shell = new VirtualShell(container, policy, agent);
+        VirtualShell shell = new VirtualShell(container, policy, agent,
+                new File(top.niunaijun.blackbox.core.env.BEnvironment.getSystemDir(),
+                        dev.injectadb.virtualshizuku.VirtualDeviceState.STATE_FILE_NAME));
         VirtualShellDefaults.seed(shell, appContext);
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         this.service.setRouter(new RemoteTransactRouter(policy));

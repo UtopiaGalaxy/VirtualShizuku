@@ -139,7 +139,9 @@ public class VirtualShizukuProcessService extends Service {
         };
         AgentCapabilities agent = new AgentCapabilities(
                 new RemoteDebugDeviceBridge(), policy, null);
-        shell = new VirtualShell(new PixelBlackboxContainer(BlackBoxCore.get(), 0), policy, agent);
+        shell = new VirtualShell(new PixelBlackboxContainer(BlackBoxCore.get(), 0), policy, agent,
+                new File(BEnvironment.getSystemDir(),
+                        dev.injectadb.virtualshizuku.VirtualDeviceState.STATE_FILE_NAME));
         VirtualShellDefaults.seed(shell, this);
         installShims();
         configureExecEnvironment();

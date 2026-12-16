@@ -2,16 +2,17 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.service.VirtualSettingsService;
 
 import java.util.List;
 import java.util.Map;
 
 /** {@code device_config} get/put/delete/list over virtual state. */
 public final class DeviceConfigCommand implements VirtualCommand {
-    private final VirtualDeviceState state;
+    private final VirtualSettingsService settings;
 
-    public DeviceConfigCommand(VirtualDeviceState state) {
-        this.state = state;
+    public DeviceConfigCommand(VirtualSettingsService settings) {
+        this.settings = settings;
     }
 
     @Override public String name() {
@@ -34,13 +35,11 @@ public final class DeviceConfigCommand implements VirtualCommand {
         String sub = pos.get(0);
         if ("list".equals(sub)) {
             if (pos.size() < 2) return error("device_config: missing namespace\n");
-            String prefix = pos.get(1) + "/";
             StringBuilder out = new StringBuilder();
-            for (Map.Entry<String, String> entry : state.deviceConfig().entrySet()) {
-                if (entry.getKey().startsWith(prefix)) {
-                    out.append(entry.getKey().substring(prefix.length())).append("=")
-                            .append(entry.getValue()).append("\n");
-                }
+            for (Map.Entry<String, String> entry :
+                    settings.listDeviceConfig(pos.get(1)).entrySet()) {
+                out.append(entry.getKey()).append("=")
+                        .append(entry.getValue()).append("\n");
             }
             return ok(out.toString());
         }
@@ -55,19 +54,17 @@ public final class DeviceConfigCommand implements VirtualCommand {
         String key = pos.get(2);
         switch (sub) {
             case "get":
-                return ok(state.getDeviceConfig(namespace, key,
+                return ok(settings.getDeviceConfig(namespace, key,
                         pos.size() > 3 ? pos.get(3) : "null") + "\n");
             case "put":
                 if (pos.size() < 4) return error("device_config put: missing value\n");
-                state.putDeviceConfig(namespace, key, pos.get(3));
+                settings.putDeviceConfig(namespace, key, pos.get(3));
                 return ok("");
             case "delete":
-                state.removeDeviceConfig(namespace, key);
+                settings.deleteDeviceConfig(namespace, key);
                 return ok("");
             case "clear":
-                String prefix = namespace + "/";
-                java.util.Iterator<String> it = state.deviceConfig().keySet().iterator();
-                while (it.hasNext()) if (it.next().startsWith(prefix)) it.remove();
+                settings.clearDeviceConfig(namespace);
                 return ok("");
             default:
                 return unsupported("device_config " + sub);

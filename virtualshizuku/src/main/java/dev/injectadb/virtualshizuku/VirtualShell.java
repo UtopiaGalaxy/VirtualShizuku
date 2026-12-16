@@ -4,8 +4,10 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.PolicyEngine;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,34 +45,57 @@ public final class VirtualShell {
     private final VirtualContainer container;
     private final PolicyEngine policy;
     private final DeviceSink device;
-    private final VirtualDeviceState state = new VirtualDeviceState();
+    private final VirtualDeviceState state;
+    private final VirtualSystemServices services;
     private final VirtualFileCommands files;
     private final CommandRouter router = new CommandRouter();
 
     public VirtualShell(VirtualContainer container, PolicyEngine policy, DeviceSink device) {
+        this(container, policy, device, new VirtualDeviceState());
+    }
+
+    /**
+     * Create a shell whose device state is shared across processes through
+     * {@code stateFile} (for example the container's vshizuku state file).
+     */
+    public VirtualShell(VirtualContainer container, PolicyEngine policy, DeviceSink device,
+                        File stateFile) {
+        this(container, policy, device, new VirtualDeviceState(stateFile));
+    }
+
+    private VirtualShell(VirtualContainer container, PolicyEngine policy, DeviceSink device,
+                         VirtualDeviceState state) {
         this.container = container;
         this.policy = policy;
         this.device = device;
+        this.state = state;
+        this.services = new VirtualSystemServices(container, state);
         this.files = new VirtualFileCommands(container);
         registerCommands();
     }
 
     private void registerCommands() {
-        router.register(new PackageCommand(container));
+        router.register(new PackageCommand(services.packages));
         router.alias("package", "pm");
-        router.register(new ActivityCommand(container));
+        router.register(new ActivityCommand(services.activities));
         router.alias("activity", "am");
-        router.register(new SettingsCommand(state));
-        router.register(new AppOpsCommand(container));
-        router.register(new DumpsysCommand(container, state));
-        SystemCommand system = new SystemCommand(state);
+        router.register(new SettingsCommand(services.settings));
+        router.register(new AppOpsCommand(services.appOps));
+        router.register(new DumpsysCommand(services, state));
+        SystemCommand system = new SystemCommand(services, state);
         router.register(system);
         for (String alias : new String[]{"whoami", "pwd", "echo", "wm", "getprop",
                 "setprop", "service", "svc"}) {
             router.alias(alias, "id");
         }
-        router.register(new ContentCommand(state));
-        router.register(new DeviceConfigCommand(state));
+        AndroidServiceCommand androidServices = new AndroidServiceCommand(services, state);
+        router.register(androidServices);
+        for (String alias : new String[]{"display", "user", "connectivity",
+                "notification", "power", "bluetooth_manager"}) {
+            router.alias(alias, "window");
+        }
+        router.register(new ContentCommand(services.settings));
+        router.register(new DeviceConfigCommand(services.settings));
         router.register(new LocksettingsCommand(state));
         router.register(new ImeCommand(state));
         router.register(new LogcatCommand(container));
@@ -98,6 +123,15 @@ public final class VirtualShell {
 
     public void setDisplayDensity(int density) {
         state.setDisplayDensity(density);
+    }
+
+    public void setFeatures(List<String> features) {
+        state.setFeatures(features);
+    }
+
+    /** Shared virtual service instances (same objects used by command handlers). */
+    public VirtualSystemServices services() {
+        return services;
     }
 
     /** Commands implemented by this shell (excluding pure file utilities). */
@@ -170,11 +204,14 @@ public final class VirtualShell {
             return ShellCommandHandler.ShellResult.error(
                     "Confirmation required: " + segment + "\n");
         }
-        if (command != null) return command.execute(context);
-        ShellCommandHandler.ShellResult fileResult = files.run(pkg, cmd, args, stdin, cwd);
-        if (fileResult != null) return fileResult;
-        return new ShellCommandHandler.ShellResult(127, "",
-                "Unsupported in VirtualShizuku yet: " + cmd + "\n");
+        state.reload();
+        synchronized (state) {
+            if (command != null) return command.execute(context);
+            ShellCommandHandler.ShellResult fileResult = files.run(pkg, cmd, args, stdin, cwd);
+            if (fileResult != null) return fileResult;
+            return new ShellCommandHandler.ShellResult(127, "",
+                    "Unsupported in VirtualShizuku yet: " + cmd + "\n");
+        }
     }
 
     private static Capability capabilityFor(String cmd, String[] args) {

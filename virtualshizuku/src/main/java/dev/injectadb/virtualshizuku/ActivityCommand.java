@@ -2,16 +2,16 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
-import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.virtualshizuku.service.VirtualActivityService;
 
 import java.util.List;
 
 /** {@code am} and {@code cmd activity} adapter. */
 public final class ActivityCommand implements VirtualCommand {
-    private final VirtualContainer container;
+    private final VirtualActivityService activities;
 
-    public ActivityCommand(VirtualContainer container) {
-        this.container = container;
+    public ActivityCommand(VirtualActivityService activities) {
+        this.activities = activities;
     }
 
     @Override public String name() {
@@ -30,7 +30,7 @@ public final class ActivityCommand implements VirtualCommand {
         switch (sub) {
             case "get-current-user":
             case "get-current-user-id":
-                return ok("0\n");
+                return ok(activities.currentUserId() + "\n");
             case "start":
             case "start-activity":
                 return start(context.pkg, parsed);
@@ -83,7 +83,10 @@ public final class ActivityCommand implements VirtualCommand {
         } else {
             return unsupported("am start (missing -n component or -p package)");
         }
-        boolean started = container.startActivity(requestingPackage, packageName,
+        if (parsed.has("-S") || parsed.has("--stop")) {
+            activities.forceStop(requestingPackage, packageName);
+        }
+        boolean started = activities.start(requestingPackage, packageName,
                 activityClass);
         if (!started) return error("Error: Activity not started\n");
         StringBuilder intent = new StringBuilder();
@@ -97,7 +100,7 @@ public final class ActivityCommand implements VirtualCommand {
         List<String> pos = parsed.positionals();
         String target = pos.size() > 1 ? pos.get(pos.size() - 1) : null;
         if (target == null) return error("am force-stop: missing package\n");
-        boolean success = container.forceStop(requestingPackage, target);
+        boolean success = activities.forceStop(requestingPackage, target);
         return success ? ok("") : error("Error: force-stop failed for " + target + "\n");
     }
 
@@ -105,7 +108,7 @@ public final class ActivityCommand implements VirtualCommand {
         String component = parsed.value("-n");
         if (component == null) return unsupported("am startservice (missing -n component)");
         String[] parts = component.split("/", 2);
-        return container.startService(requestingPackage, parts[0],
+        return activities.startService(requestingPackage, parts[0],
                 parts.length > 1 ? parts[1] : null)
                 ? ok("Starting service: Intent { cmp=" + component + " }\n")
                 : error("Error: Service not started\n");
@@ -114,7 +117,7 @@ public final class ActivityCommand implements VirtualCommand {
     private ShellCommandHandler.ShellResult broadcast(String requestingPackage, ParsedArgs parsed) {
         String action = parsed.value("-a");
         if (action == null) return unsupported("am broadcast (missing -a action)");
-        boolean ok = container.sendBroadcast(requestingPackage, action);
+        boolean ok = activities.broadcast(requestingPackage, action);
         return ok ? ok("Broadcasting: Intent { act=" + action + " }\n")
                 : error("Error: Broadcast failed\n");
     }

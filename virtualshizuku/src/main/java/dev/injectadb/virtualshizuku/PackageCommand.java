@@ -2,21 +2,16 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
-import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.virtualshizuku.service.VirtualPackageService;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /** {@code pm} and {@code cmd package} adapter over the container package store. */
 public final class PackageCommand implements VirtualCommand {
-    private final VirtualContainer container;
-    private final Set<String> disabled = new HashSet<>();
+    private final VirtualPackageService packages;
 
-    public PackageCommand(VirtualContainer container) {
-        this.container = container;
+    public PackageCommand(VirtualPackageService packages) {
+        this.packages = packages;
     }
 
     @Override public String name() {
@@ -110,6 +105,8 @@ public final class PackageCommand implements VirtualCommand {
             case "resolve-activity": return resolveActivity(requestingPackage, parsed);
             case "get-install-location": return ok("0[auto]\n");
             case "set-install-location": return ok("Success\n");
+            case "has-feature": return hasFeature(parsed);
+            case "list-features": return listFeatures();
             default: return unsupported("pm " + sub);
         }
     }
@@ -118,6 +115,9 @@ public final class PackageCommand implements VirtualCommand {
         List<String> pos = parsed.positionals();
         int start = 1;
         if (start < pos.size() && pos.get(start).equals("packages")) start++;
+        if (start < pos.size() && pos.get(start).equals("features")) {
+            return listFeatures();
+        }
         String filter = start < pos.size() ? pos.get(start) : parsed.value("--filter");
         boolean systemOnly = parsed.has("-s");
         boolean thirdPartyOnly = parsed.has("-3");
@@ -126,24 +126,17 @@ public final class PackageCommand implements VirtualCommand {
         boolean disabledOnly = parsed.has("-d");
         boolean enabledOnly = parsed.has("-e");
 
-        List<String> packages = new ArrayList<>(container.listVirtualPackages(requestingPackage));
-        boolean hasAndroid = false;
-        for (String pkg : packages) if ("android".equals(pkg)) hasAndroid = true;
-        if (!hasAndroid) packages.add("android");
-        if (packages.isEmpty()) packages.add("android");
-        Collections.sort(packages);
-
         StringBuilder out = new StringBuilder();
-        for (String pkg : packages) {
-            boolean isSystem = "android".equals(pkg);
-            if (systemOnly && !isSystem) continue;
-            if (thirdPartyOnly && isSystem) continue;
-            boolean isDisabled = disabled.contains(pkg);
+        for (VirtualPackageService.Entry entry : packages.packages(requestingPackage)) {
+            String pkg = entry.packageName;
+            if (systemOnly && !entry.system) continue;
+            if (thirdPartyOnly && entry.system) continue;
+            boolean isDisabled = !entry.enabled;
             if (disabledOnly && !isDisabled) continue;
             if (enabledOnly && isDisabled) continue;
             if (filter != null && !filter.isEmpty() && !pkg.contains(filter)) continue;
             if (showPath) {
-                out.append("package:").append(apkPath(requestingPackage, pkg)).append(" ");
+                out.append("package:").append(entry.apkPath).append(" ");
             } else {
                 out.append("package:").append(pkg);
             }
@@ -153,29 +146,21 @@ public final class PackageCommand implements VirtualCommand {
         return ok(out.toString());
     }
 
-    private String apkPath(String requestingPackage, String pkg) {
-        if ("android".equals(pkg)) return "/system/framework/framework-res.apk";
-        String path = container.getPackageApkPath(requestingPackage, pkg);
-        return path != null ? path : "/data/app/" + pkg + "/base.apk";
-    }
-
     private ShellCommandHandler.ShellResult path(String requestingPackage, ParsedArgs parsed) {
         String target = lastPositional(parsed);
         if (target == null) return error("pm path: missing package\n");
-        if (!container.listVirtualPackages(requestingPackage).contains(target)
-                && !"android".equals(target)) {
+        if (!packages.contains(requestingPackage, target)) {
             return error("Package " + target + " not found\n");
         }
-        return ok("package:" + apkPath(requestingPackage, target) + "\n");
+        return ok("package:" + packages.apkPath(requestingPackage, target) + "\n");
     }
 
     private ShellCommandHandler.ShellResult freeze(String requestingPackage,
                                                    ParsedArgs parsed, boolean frozen) {
         String target = lastPositional(parsed);
         if (target == null) return error("pm: missing package\n");
-        boolean result = container.setPackageFrozen(requestingPackage, target, frozen);
+        boolean result = packages.setEnabled(requestingPackage, target, !frozen);
         if (!result) return error("Failed to change state of " + target + "\n");
-        if (frozen) disabled.add(target); else disabled.remove(target);
         return ok("Package " + target + " new state: "
                 + (frozen ? "disabled" : "enabled") + "\n");
     }
@@ -183,22 +168,21 @@ public final class PackageCommand implements VirtualCommand {
     private ShellCommandHandler.ShellResult clear(String requestingPackage, ParsedArgs parsed) {
         String target = lastPositional(parsed);
         if (target == null) return error("pm clear: missing package\n");
-        return container.clearPackageData(requestingPackage, target)
+        return packages.clearData(requestingPackage, target)
                 ? ok("Success\n") : error("Failed\n");
     }
 
     private ShellCommandHandler.ShellResult install(String requestingPackage, ParsedArgs parsed) {
         String apk = lastPositional(parsed);
         if (apk == null) return error("pm install: missing apk\n");
-        String resolved = container.resolveShellPath(requestingPackage, apk);
-        return container.installPackage(requestingPackage, resolved)
+        return packages.install(requestingPackage, apk)
                 ? ok("Success\n") : error("Failure [INSTALL_FAILED]\n");
     }
 
     private ShellCommandHandler.ShellResult uninstall(String requestingPackage, ParsedArgs parsed) {
         String target = lastPositional(parsed);
         if (target == null) return error("pm uninstall: missing package\n");
-        return container.uninstallPackage(requestingPackage, target)
+        return packages.uninstall(requestingPackage, target)
                 ? ok("Success\n") : error("Failure [DELETE_FAILED]\n");
     }
 
@@ -209,7 +193,7 @@ public final class PackageCommand implements VirtualCommand {
                 + ": usage <package> <permission>\n");
         String target = pos.get(1);
         String permission = pos.get(2);
-        return container.grantPermission(requestingPackage, target, permission, grant)
+        return packages.grantPermission(requestingPackage, target, permission, grant)
                 ? ok("") : error("Failed to " + (grant ? "grant " : "revoke ")
                         + permission + "\n");
     }
@@ -218,7 +202,7 @@ public final class PackageCommand implements VirtualCommand {
                                                    ParsedArgs parsed, boolean hidden) {
         String target = lastPositional(parsed);
         if (target == null) return error("pm: missing package\n");
-        return container.setPackageHidden(requestingPackage, target, hidden)
+        return packages.setHidden(requestingPackage, target, hidden)
                 ? ok("Package " + target + " new hidden state: " + hidden + "\n")
                 : error("Failed to " + (hidden ? "hide " : "unhide ") + target + "\n");
     }
@@ -226,14 +210,13 @@ public final class PackageCommand implements VirtualCommand {
     private ShellCommandHandler.ShellResult dump(String requestingPackage, ParsedArgs parsed) {
         String target = lastPositional(parsed);
         if (target == null) return error("pm dump: missing package\n");
-        if (!container.listVirtualPackages(requestingPackage).contains(target)
-                && !"android".equals(target)) {
+        if (!packages.contains(requestingPackage, target)) {
             return error("Package " + target + " not found\n");
         }
         return ok("Package [" + target + "]\n"
-                + "  codePath=" + apkPath(requestingPackage, target) + "\n"
+                + "  codePath=" + packages.apkPath(requestingPackage, target) + "\n"
                 + "  userId=0\n"
-                + "  enabled=" + (disabled.contains(target) ? 0 : 1) + "\n");
+                + "  enabled=" + (packages.isEnabled(target) ? 1 : 0) + "\n");
     }
 
     private ShellCommandHandler.ShellResult resolveActivity(String requestingPackage,
@@ -247,12 +230,29 @@ public final class PackageCommand implements VirtualCommand {
         }
         if (component == null) return unsupported("pm resolve-activity (missing component)");
         String pkg = component.split("/", 2)[0];
-        if (!container.listVirtualPackages(requestingPackage).contains(pkg)) {
+        if (!packages.contains(requestingPackage, pkg)) {
             return error("No activity found\n");
         }
         if (parsed.has("--brief")) return ok(component + "\n");
         return ok("priority=0 preferredOrder=0 match=0x0 specificIndex=-1 isDefault=true\n"
                 + "  " + component + "\n");
+    }
+
+    private ShellCommandHandler.ShellResult listFeatures() {
+        StringBuilder out = new StringBuilder();
+        for (String feature : packages.features()) {
+            out.append("feature:").append(feature).append("\n");
+        }
+        return ok(out.toString());
+    }
+
+    private ShellCommandHandler.ShellResult hasFeature(ParsedArgs parsed) {
+        String name = null;
+        List<String> pos = parsed.positionals();
+        if (pos.size() > 1) name = pos.get(1);
+        if (name == null) name = parsed.value("--name");
+        if (name == null) return error("pm has-feature: missing feature name\n");
+        return packages.hasFeature(name) ? ok("") : new ShellCommandHandler.ShellResult(1, "", "");
     }
 
     private static String lastPositional(ParsedArgs parsed) {

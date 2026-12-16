@@ -51,6 +51,7 @@ public final class DebugCommandsTest {
             public void audit(String p, Capability c, String d, Decision dec) {}
         };
         VirtualShell shell = new VirtualShell(container, allowAll, null);
+        shell.setFeatures(Arrays.asList("android.hardware.camera", "android.hardware.wifi"));
 
         check("mkdir -p", shell.execute("x", "mkdir -p /virt/a/b").exitCode == 0);
         File virtRoot = new File(root, "virt");
@@ -97,6 +98,10 @@ public final class DebugCommandsTest {
         check("logcat tag", logOut.contains("hello") && !logOut.contains("Other"));
         check("logcat brief",
                 shell.execute("x", "logcat -d -t 5 -v brief").stdout.contains("D/Target("));
+        check("logcat buffer option",
+                shell.execute("x", "logcat -d -b main -s Target").stdout.contains("hello")
+                        && !shell.execute("x", "logcat -d -b main -s Target").stdout
+                        .contains("Other"));
         String logFoxFormat = shell.execute("x",
                 "logcat -v uid -v epoch -T 1797424817.000").stdout;
         check("logcat uid/epoch format", logFoxFormat.contains(
@@ -145,6 +150,62 @@ public final class DebugCommandsTest {
                 .contains("package") && shell.execute("x", "cmd -l").stdout.contains("input"));
         check("dumpsys -l lists services", shell.execute("x", "dumpsys -l").stdout
                 .contains("battery"));
+        check("pm feature queries",
+                shell.execute("x", "pm list features").stdout
+                        .contains("feature:android.hardware.camera")
+                        && shell.execute("x", "pm has-feature android.hardware.wifi").exitCode == 0
+                        && shell.execute("x", "pm has-feature missing.feature").exitCode != 0);
+        check("wm size override/reset",
+                shell.execute("x", "wm size 720x1280").stdout
+                        .contains("Override size: 720x1280")
+                        && shell.execute("x", "wm size reset").stdout
+                        .contains("Physical size:"));
+        check("wm density reset",
+                shell.execute("x", "wm density 480").exitCode == 0
+                        && shell.execute("x", "wm density reset").stdout
+                        .contains("Physical density:"));
+        check("dumpsys display override",
+                shell.execute("x", "wm size 720x1280").exitCode == 0
+                        && shell.execute("x", "dumpsys display").stdout.contains("720x1280"));
+        check("svc toggle state",
+                shell.execute("x", "svc wifi disable").exitCode == 0
+                        && shell.execute("x", "dumpsys wifi").stdout.contains("disabled")
+                        && shell.execute("x", "svc wifi enable").exitCode == 0
+                        && shell.execute("x", "dumpsys wifi").stdout.contains("enabled"));
+        check("cmd window service",
+                shell.execute("x", "cmd window size").stdout.contains("Physical size:"));
+        check("cmd user service",
+                shell.execute("x", "cmd user current").stdout.contains("Current user: 0"));
+        check("cmd connectivity service",
+                shell.execute("x", "cmd connectivity airplane-mode enable").exitCode == 0
+                        && shell.execute("x", "dumpsys connectivity").stdout
+                        .contains("Airplane mode: true")
+                        && shell.execute("x", "cmd connectivity airplane-mode disable").exitCode == 0);
+        check("cmd power/notification services",
+                shell.execute("x", "cmd power sleep").exitCode == 0
+                        && shell.execute("x", "cmd power is-interactive").stdout.trim()
+                        .equals("false")
+                        && shell.execute("x", "cmd power wakeup").exitCode == 0
+                        && shell.execute("x", "cmd notification list").stdout
+                        .contains("No notifications"));
+        File sharedState = new File(root, "device-state.properties");
+        VirtualShell shellA = new VirtualShell(container, allowAll, null, sharedState);
+        VirtualShell shellB = new VirtualShell(container, allowAll, null, sharedState);
+        shellA.setFeatures(Arrays.asList("android.hardware.camera"));
+        check("cross-process device state",
+                shellA.execute("x", "settings put global shared_key 42").exitCode == 0
+                        && shellB.execute("x", "settings get global shared_key").stdout.trim()
+                        .equals("42")
+                        && shellB.execute("x", "pm has-feature android.hardware.camera")
+                        .exitCode == 0
+                        && shellA.execute("x", "setprop persist.shared value").exitCode == 0
+                        && shellB.execute("x", "getprop persist.shared").stdout.trim()
+                        .equals("value")
+                        && shellA.execute("x", "wm size 600x900").exitCode == 0
+                        && shellB.execute("x", "dumpsys display").stdout
+                        .contains("Override size: 600x900")
+                        && shellA.execute("x", "svc wifi disable").exitCode == 0
+                        && shellB.execute("x", "dumpsys wifi").stdout.contains("disabled"));
 
         VirtualShell.DeviceSink device = new VirtualShell.DeviceSink() {
             public dev.injectadb.api.ShellCommandHandler.ShellResult input(String[] a) {

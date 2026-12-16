@@ -3,18 +3,18 @@ package dev.injectadb.virtualshizuku;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualDiagnostics;
-import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
 import java.util.List;
 import java.util.Map;
 
 /** Generic {@code dumpsys <service>}: one dispatcher, service-specific output. */
 public final class DumpsysCommand implements VirtualCommand {
-    private final VirtualContainer container;
+    private final VirtualSystemServices services;
     private final VirtualDeviceState state;
 
-    public DumpsysCommand(VirtualContainer container, VirtualDeviceState state) {
-        this.container = container;
+    public DumpsysCommand(VirtualSystemServices services, VirtualDeviceState state) {
+        this.services = services;
         this.state = state;
     }
 
@@ -36,7 +36,8 @@ public final class DumpsysCommand implements VirtualCommand {
         if (parsed.has("-l") || parsed.has("--list")) {
             return ok("package\nactivity\nwindow\ndisplay\npower\nbattery\nsettings\n"
                     + "appops\nmeminfo\nuser\nservices\nconnectivity\nwifi\n"
-                    + "notification\nclipboard\ninput\n");
+                    + "bluetooth_manager\nnfc\ntelephony.registry\n"
+                    + "notification\nclipboard\ninput\nalarm\njobscheduler\n");
         }
         if (parsed.has("--help") || parsed.has("-h") || pos.isEmpty()) {
             return error("dumpsys: usage dumpsys <service> [args]\n");
@@ -69,17 +70,31 @@ public final class DumpsysCommand implements VirtualCommand {
                         + "  package\n  activity\n  appops\n  settings\n  window\n"
                         + "  display\n  power\n  input\n");
             case "connectivity":
-                return ok("Virtual network state: connected (loopback)\n"
-                        + "Active default network: 1\n");
+                return ok("Virtual network state: "
+                        + (state.airplaneMode() ? "airplane-mode" : "connected")
+                        + "\nAirplane mode: " + state.airplaneMode() + "\n"
+                        + "Mobile data: " + state.dataEnabled() + "\n"
+                        + "Active default network: " + (state.dataEnabled() ? "1" : "none")
+                        + "\n");
             case "wifi":
-                return ok("Virtual Wi-Fi state: disabled\n");
+                return ok("Virtual Wi-Fi state: "
+                        + (state.wifiEnabled() ? "enabled" : "disabled") + "\n");
+            case "bluetooth_manager":
+                return ok("Virtual Bluetooth state: "
+                        + (state.bluetoothEnabled() ? "enabled" : "disabled") + "\n");
+            case "nfc":
+                return ok("Virtual NFC state: "
+                        + (state.nfcEnabled() ? "enabled" : "disabled") + "\n");
+            case "telephony.registry":
+                return ok("Virtual telephony registry: airplaneMode="
+                        + state.airplaneMode() + "\n");
             case "notification":
                 return ok("Virtual notification service: no notifications\n");
             case "clipboard":
                 return ok("Virtual clipboard service: isolated per package\n");
             case "input":
                 return ok("Virtual input service\n  displayWidth="
-                        + state.displaySize().split("x")[0] + "\n");
+                        + services.display.effectiveSize().split("x")[0] + "\n");
             case "lock_settings":
                 return ok("lockscreenDisabled=" + state.lockscreenDisabled() + "\n");
             case "device_config":
@@ -88,7 +103,13 @@ public final class DumpsysCommand implements VirtualCommand {
                 return ok("processor\t: virtual (" + state.getProperty("ro.product.model", "")
                         + ")\n");
             case "SurfaceFlinger":
-                return ok("Virtual display size: " + state.displaySize() + "\n");
+                return ok("Virtual display size: " + services.display.effectiveSize() + "\n");
+            case "alarm":
+                return ok("Virtual alarm manager:\n"
+                        + "  pending alarms: 0\n  next wakeup: none\n");
+            case "jobscheduler":
+                return ok("Virtual job scheduler:\n"
+                        + "  registered jobs: 0\n  active jobs: 0\n");
             default:
                 return new ShellCommandHandler.ShellResult(127, "",
                         "Can't find service: " + service + "\n");
@@ -103,7 +124,7 @@ public final class DumpsysCommand implements VirtualCommand {
                 + "  status: 2\n"
                 + "  health: 2\n"
                 + "  present: true\n"
-                + "  level: " + state.batteryLevel() + "\n"
+                + "  level: " + services.power.batteryLevel() + "\n"
                 + "  scale: 100\n"
                 + "  voltage: 4000\n"
                 + "  temperature: 300\n");
@@ -115,7 +136,7 @@ public final class DumpsysCommand implements VirtualCommand {
             StringBuilder out = new StringBuilder(
                     "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n");
             int index = 0;
-            for (String service : container.runningServices()) {
+            for (String service : services.activities.runningServices()) {
                 String[] parts = service.split(" ");
                 out.append("  * ServiceRecord{").append(Integer.toHexString(service.hashCode()))
                         .append(" u0 ").append(parts[0]).append("}\n")
@@ -133,7 +154,7 @@ public final class DumpsysCommand implements VirtualCommand {
             StringBuilder out = new StringBuilder(
                     "ACTIVITY MANAGER LRU PROCESSES (dumpsys activity lru)\n");
             int index = 0;
-            for (String process : container.runningProcesses()) {
+            for (String process : services.activities.runningProcesses()) {
                 String[] parts = process.split(" ");
                 out.append("  #").append(index++).append(": fg  TOP  ")
                         .append(parts.length > 2 ? parts[2] : "").append(" pid=")
@@ -148,7 +169,7 @@ public final class DumpsysCommand implements VirtualCommand {
         if ("intents".equals(sub) || "broadcasts".equals(sub)) {
             return ok("ACTIVITY MANAGER BROADCAST STATE (virtual)\n");
         }
-        String top = container.topPackage();
+        String top = services.activities.topPackage();
         VirtualDiagnostics.log("dumpsys activity top=" + top
                 + " requestingPackage=" + requestingPackage);
         return ok("topResumedActivity=" + (top == null ? "null" : top) + "\n"
@@ -159,26 +180,23 @@ public final class DumpsysCommand implements VirtualCommand {
         String target = rest.positional(0);
         if (target == null) {
             StringBuilder out = new StringBuilder();
-            for (String pkg : container.listVirtualPackages(requestingPackage)) {
-                out.append("Package [").append(pkg).append("]\n");
+            for (dev.injectadb.virtualshizuku.service.VirtualPackageService.Entry entry
+                    : services.packages.packages(requestingPackage)) {
+                out.append("Package [").append(entry.packageName).append("]\n");
             }
-            out.append("Package [android]\n");
             return ok(out.toString());
         }
-        if (!container.listVirtualPackages(requestingPackage).contains(target)
-                && !"android".equals(target)) {
+        if (!services.packages.contains(requestingPackage, target)) {
             return new ShellCommandHandler.ShellResult(127, "",
                     "Package " + target + " not found\n");
         }
-        String path = "android".equals(target)
-                ? "/system/framework/framework-res.apk"
-                : container.getPackageApkPath(requestingPackage, target);
+        String path = services.packages.apkPath(requestingPackage, target);
         return ok("Package [" + target + "]\n  codePath="
-                + (path != null ? path : "/data/app/" + target + "/base.apk") + "\n");
+                + path + "\n");
     }
 
     private ShellCommandHandler.ShellResult display(String requestingPackage, String service) {
-        String top = container.topPackage();
+        String top = services.activities.topPackage();
         if ("window".equals(service)) {
             return ok("WINDOW MANAGER DISPLAY CONTENTS (virtual)\n"
                     + "  Display: mDisplayId=0\n"
@@ -186,10 +204,18 @@ public final class DumpsysCommand implements VirtualCommand {
                     + (top != null ? top : "null") + "}\n"
                     + "    mFocusedApp=AppWindowToken{0 " + (top != null ? top : "null") + "}\n");
         }
-        return ok("DISPLAY MANAGER (virtual)\n"
+        StringBuilder out = new StringBuilder("DISPLAY MANAGER (virtual)\n"
                 + "  mDisplayId=0\n"
-                + "  Physical size: " + state.displaySize() + "\n"
-                + "  Density: " + state.displayDensity() + "\n");
+                + "  Physical size: " + services.display.physicalSize() + "\n"
+                + "  Physical density: " + services.display.physicalDensity() + "\n");
+        if (services.display.overrideSize() != null) {
+            out.append("  Override size: ").append(services.display.overrideSize()).append("\n");
+        }
+        if (services.display.overrideDensity() != null) {
+            out.append("  Override density: ").append(services.display.overrideDensity())
+                    .append("\n");
+        }
+        return ok(out.toString());
     }
 
     private ShellCommandHandler.ShellResult settingsDump(ParsedArgs rest) {
@@ -209,14 +235,13 @@ public final class DumpsysCommand implements VirtualCommand {
     private ShellCommandHandler.ShellResult appOps(String requestingPackage, ParsedArgs rest) {
         String target = rest.positional(0);
         if (target == null) return ok("No operations.\n");
-        String ops = container.getAppOps(requestingPackage, target);
-        return ok(ops != null ? ops : "No operations.\n");
+        return ok(services.appOps.get(requestingPackage, target));
     }
 
     private ShellCommandHandler.ShellResult meminfo(ParsedArgs rest) {
         String target = rest.positional(0);
         StringBuilder out = new StringBuilder();
-        for (String process : container.runningProcesses()) {
+        for (String process : services.activities.runningProcesses()) {
             String[] parts = process.split(" ");
             String name = parts.length > 2 ? parts[2] : "";
             if (target != null && !name.startsWith(target)) continue;
