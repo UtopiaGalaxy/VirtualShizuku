@@ -237,10 +237,16 @@ HOOK_JNI(jint, forkAndExec, JNIEnv *env, jobject obj,
 
     std::string newDirStr = mapPaths(cstr(dirRaw), maps);
 
-    jbyteArray newProg = toByteArray(env, progStr);
+    // forkAndExec expects prog/dir as NUL-terminated C strings, exactly like
+    // ProcessImpl.toCString() produced them. Do not drop the terminator.
+    std::string progC = progStr;
+    progC.push_back('\0');
+    std::string dirC = newDirStr;
+    dirC.push_back('\0');
+    jbyteArray newProg = toByteArray(env, progC);
     jbyteArray newArgBlock = toByteArray(env, joinNul(args));
     jbyteArray newEnvBlock = toByteArray(env, joinNul(envs));
-    jbyteArray newDir = dir == nullptr ? nullptr : toByteArray(env, newDirStr);
+    jbyteArray newDir = dir == nullptr ? nullptr : toByteArray(env, dirC);
     if (env->ExceptionCheck() || newProg == nullptr || newArgBlock == nullptr
             || newEnvBlock == nullptr || (dir != nullptr && newDir == nullptr)) {
         if (env->ExceptionCheck()) env->ExceptionClear();
