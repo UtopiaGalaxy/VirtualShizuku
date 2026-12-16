@@ -119,6 +119,19 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     }
 
     @Override
+    public boolean grantPermission(String requestingPackage, String targetPackage,
+                                   String permission, boolean granted) {
+        try {
+            Class<?> store = Class.forName("top.niunaijun.blackbox.utils.VirtualPermissionStore");
+            Object r = store.getMethod("setGranted", String.class, String.class, boolean.class)
+                    .invoke(null, targetPackage, permission, granted);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
     public boolean setPackageHidden(String requestingPackage, String targetPackage, boolean hidden) {
         // No public container API for the hidden flag yet; never fake it.
         return false;

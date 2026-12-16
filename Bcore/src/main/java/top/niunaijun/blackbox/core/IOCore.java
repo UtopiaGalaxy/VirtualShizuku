@@ -61,29 +61,60 @@ public class IOCore {
     public String redirectPath(String path) {
         if (TextUtils.isEmpty(path))
             return path;
+        if (isEnginePath(path)) {
+            // Already a real engine-private path. This includes paths that
+            // contain several /blackbox/ segments because a library joined
+            // another already-redirected absolute path under its cache dir
+            // (e.g. AndroidX ProcessLock). Do not redirect or shorten them
+            // again; the real path must stay identical for write+mount+rename.
+            return path;
+        }
         if (path.contains("/blackbox/")) {
-            // Repair double-redirected paths: some libraries join an
-            // already-redirected absolute path under cacheDir, producing
-            // .../cache/data/user/0/<host>/blackbox/... — collapse back to
-            // the real redirected location.
+            // Repair the legacy host-cache join .../host/cache/data/user/.../
+            // blackbox/... back to the real engine path. Only do this when the
+            // prefix really starts with the host cache dir; a normal virtual
+            // app path such as /data/user/0/<app>/cache/... must be mapped by
+            // the trie rule below instead.
+            String engineRoot = BEnvironment.getVirtualRoot().getAbsolutePath();
+            java.io.File engineDir = new java.io.File(engineRoot);
+            java.io.File hostData = engineDir.getParentFile();
+            String hostCache = hostData != null ? hostData.getAbsolutePath() + "/cache" : null;
             int idx = path.indexOf("/blackbox/");
             String prefix = path.substring(0, idx);
-            int hostIdx = prefix.lastIndexOf("/data/user/");
-            if (hostIdx > 0 && prefix.substring(0, hostIdx).contains("/cache")) {
-                return path.substring(hostIdx);
+            if (hostCache != null && prefix.startsWith(hostCache)) {
+                int hostIdx = prefix.lastIndexOf("/data/user/");
+                if (hostIdx >= 0) return path.substring(hostIdx);
             }
-            return path;
         }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search))
             return search;
 
-        
+        // Replace only the first matching prefix occurrence. Replacing every
+        // occurrence corrupts paths that legitimately contain the same virtual
+        // path again later (nested file layout).
         String key = mTrieTree.search(path);
-        if (!TextUtils.isEmpty(key))
-            path = path.replace(key, Objects.requireNonNull(mRedirectMap.get(key)));
+        if (!TextUtils.isEmpty(key)) {
+            int pos = path.indexOf(key);
+            if (pos >= 0) {
+                String replacement = Objects.requireNonNull(mRedirectMap.get(key));
+                path = path.substring(0, pos) + replacement
+                        + path.substring(pos + key.length());
+            }
+        }
 
         return path;
+    }
+
+    private boolean isEnginePath(String path) {
+        String root = BEnvironment.getVirtualRoot().getAbsolutePath();
+        if (path.equals(root) || path.startsWith(root + "/")) return true;
+        java.io.File ext = BEnvironment.getExternalVirtualRoot();
+        if (ext != null) {
+            String extRoot = ext.getAbsolutePath();
+            if (path.equals(extRoot) || path.startsWith(extRoot + "/")) return true;
+        }
+        return false;
     }
 
     public File redirectPath(File path) {

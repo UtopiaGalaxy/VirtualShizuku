@@ -915,6 +915,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         .checkPermission(permission, pkg);
             }
 
+            if (top.niunaijun.blackbox.utils.VirtualPermissionStore
+                    .isGranted(BActivityThread.getAppPackageName(), permission)) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
             return method.invoke(who, args);
         }
     }

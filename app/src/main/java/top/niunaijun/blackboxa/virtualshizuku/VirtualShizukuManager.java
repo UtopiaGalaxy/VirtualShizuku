@@ -69,6 +69,15 @@ public final class VirtualShizukuManager {
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         this.service.setRouter(new RemoteTransactRouter(policy));
         this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));
+        // Warm the dedicated :vshizuku process in the background so the
+        // first bindUserService from a virtual app does not pay the full
+        // cold-start latency.
+        try {
+            Thread prewarm = new Thread(this::bindProcessService, "vshizuku-prewarm");
+            prewarm.setDaemon(true);
+            prewarm.start();
+        } catch (Throwable ignored) {
+        }
         // The service object lives in each virtual app's own process. Use
         // the container's real process package instead of the package name
         // supplied by attachApplication, so an app cannot attach under (and
@@ -280,7 +289,11 @@ public final class VirtualShizukuManager {
             return null;
         }
         try {
-            latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            // Cold start of the dedicated process can take well over 10s
+              // on older devices (Bcore + shim installation). Blocking here
+              // is safe: the client's own bindUserService timeout starts only
+              // after this binder call returns.
+            latch.await(30, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {}
         return processBinder;
     }

@@ -70,6 +70,17 @@ public class IDevicePolicyManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("isProvisioningAllowed")
+    public static class isProvisioningAllowed extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // The caller package is often the virtual package name; the real
+            // DevicePolicyManager rejects it with "Invalid package provided".
+            MethodParameterUtils.replaceFirstAppPkg(args);
+            return method.invoke(who, args);
+        }
+    }
+
     @ProxyMethod("isDeviceProvisioned")
     public static class isDeviceProvisioned extends MethodHook {
         @Override

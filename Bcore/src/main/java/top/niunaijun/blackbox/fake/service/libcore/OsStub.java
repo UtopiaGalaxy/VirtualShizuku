@@ -69,6 +69,45 @@ public class OsStub extends ClassInvocationStub {
         }
     }
 
+    @ProxyMethod("rename")
+    public static class rename extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // OsStub.invoke has already redirected the two path strings.
+            String src = args.length > 0 ? String.valueOf(args[0]) : null;
+            String dst = args.length > 1 ? String.valueOf(args[1]) : null;
+            if (dst != null) {
+                java.io.File parent = new java.io.File(dst).getParentFile();
+                if (parent != null) parent.mkdirs();
+            }
+            try {
+                return method.invoke(who, args);
+            } catch (Throwable t) {
+                Throwable cause = t.getCause() != null ? t.getCause() : t;
+                // Some apps rename a file into a directory tree that was not
+                // materialised under path redirection. Fall back to a copy +
+                // delete for regular files instead of failing DataStore setup.
+                if (src != null && dst != null && new java.io.File(src).isFile()) {
+                    try {
+                        java.io.File target = new java.io.File(dst);
+                        java.io.File p = target.getParentFile();
+                        if (p != null) p.mkdirs();
+                        try (java.io.InputStream in = new java.io.FileInputStream(src);
+                             java.io.OutputStream out = new java.io.FileOutputStream(target)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        new java.io.File(src).delete();
+                        return null;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                throw cause;
+            }
+        }
+    }
+
     @ProxyMethod("stat")
     public static class stat extends MethodHook {
 
