@@ -30,7 +30,7 @@ public class IOCore {
     private static final IOCore sIOCore = new IOCore();
     private static final TrieTree mTrieTree = new TrieTree();
     private static final TrieTree sBlackTree = new TrieTree();
-    private final Map<String, String> mRedirectMap = new LinkedHashMap<>();
+    private final Map<String, String> mRedirectMap = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final Map<String, Map<String, String>> sCachePackageRedirect = new HashMap<>();
 
@@ -69,23 +69,6 @@ public class IOCore {
             // again; the real path must stay identical for write+mount+rename.
             return path;
         }
-        if (path.contains("/blackbox/")) {
-            // Repair the legacy host-cache join .../host/cache/data/user/.../
-            // blackbox/... back to the real engine path. Only do this when the
-            // prefix really starts with the host cache dir; a normal virtual
-            // app path such as /data/user/0/<app>/cache/... must be mapped by
-            // the trie rule below instead.
-            String engineRoot = BEnvironment.getVirtualRoot().getAbsolutePath();
-            java.io.File engineDir = new java.io.File(engineRoot);
-            java.io.File hostData = engineDir.getParentFile();
-            String hostCache = hostData != null ? hostData.getAbsolutePath() + "/cache" : null;
-            int idx = path.indexOf("/blackbox/");
-            String prefix = path.substring(0, idx);
-            if (hostCache != null && prefix.startsWith(hostCache)) {
-                int hostIdx = prefix.lastIndexOf("/data/user/");
-                if (hostIdx >= 0) return path.substring(hostIdx);
-            }
-        }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search))
             return search;
@@ -107,12 +90,16 @@ public class IOCore {
     }
 
     private boolean isEnginePath(String path) {
-        String root = BEnvironment.getVirtualRoot().getAbsolutePath();
-        if (path.equals(root) || path.startsWith(root + "/")) return true;
-        java.io.File ext = BEnvironment.getExternalVirtualRoot();
-        if (ext != null) {
-            String extRoot = ext.getAbsolutePath();
-            if (path.equals(extRoot) || path.startsWith(extRoot + "/")) return true;
+        // Do NOT call BEnvironment here. Its static initializer asks the
+        // framework for cacheDir, which performs File.exists -> OsStub ->
+        // redirectPath while BEnvironment is still initializing, creating a
+        // recursive ExceptionInInitializerError on process startup. The
+        // redirect map already contains every real engine root once
+        // enableRedirect has run; before that it is empty and no path can
+        // have been redirected yet.
+        for (String redirected : mRedirectMap.values()) {
+            if (redirected == null || redirected.isEmpty()) continue;
+            if (path.equals(redirected) || path.startsWith(redirected + "/")) return true;
         }
         return false;
     }
