@@ -438,23 +438,12 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             // Shizuku.checkSelfPermission(). Answer from the VirtualShizuku
             // grant store so both paths agree.
             if (args.length >= 2 && args[0] instanceof String
-                    && ((String) args[0]).startsWith("moe.shizuku.manager.permission.")) {
+                    && top.niunaijun.blackbox.utils.VirtualShizukuCompat
+                            .isShizukuPermission((String) args[0])) {
                 String pkg = args[1] instanceof String ? (String) args[1]
                         : BActivityThread.getAppPackageName();
-                try {
-                    java.io.File f = new java.io.File(
-                            top.niunaijun.blackbox.core.env.BEnvironment.getSystemDir(),
-                            "virtual_shizuku_permissions.properties");
-                    java.util.Properties props = new java.util.Properties();
-                    try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
-                        props.load(in);
-                    }
-                    return Boolean.parseBoolean(props.getProperty(pkg, "false"))
-                            ? android.content.pm.PackageManager.PERMISSION_GRANTED
-                            : android.content.pm.PackageManager.PERMISSION_DENIED;
-                } catch (Throwable ignored) {
-                    return android.content.pm.PackageManager.PERMISSION_DENIED;
-                }
+                return top.niunaijun.blackbox.utils.VirtualShizukuCompat
+                        .checkPermission((String) args[0], pkg);
             }
             return method.invoke(who, args);
         }

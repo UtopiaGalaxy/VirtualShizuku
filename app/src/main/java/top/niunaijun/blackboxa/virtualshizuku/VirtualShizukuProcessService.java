@@ -196,9 +196,18 @@ public class VirtualShizukuProcessService extends Service {
             }
             File optimized = new File(getCodeCacheDir(), "vshizuku-" + pkg);
             optimized.mkdirs();
+            // Keep host app classes out of this loader. The default parent
+            // (the host ProcessService/system class loader) contains the
+            // minified engine classes; R8-shortened app classes such as
+            // q0.a/pg.c then resolve parent-first to unrelated host classes
+            // and ART rejects the app's methods with VerifyError. Parent to
+            // the boot class loader so only framework + the app APK are
+            // visible, like a fresh shell-uid process.
+            ClassLoader parentLoader = ClassLoader.getSystemClassLoader().getParent();
+            if (parentLoader == null) parentLoader = ClassLoader.getSystemClassLoader();
             DexClassLoader loader = new DexClassLoader(info.sourceDir,
                     optimized.getAbsolutePath(), info.nativeLibraryDir,
-                    getClassLoader());
+                    parentLoader);
             Class<?> clazz = Class.forName(className, true, loader);
             Context serviceContext = new ContextWrapper(this) {
                 @Override public String getPackageName() { return pkg; }

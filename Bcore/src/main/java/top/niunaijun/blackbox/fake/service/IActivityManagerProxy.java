@@ -902,7 +902,19 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 Slog.d(TAG, "ActivityManager checkPermission: Granting storage/media permission: " + permission);
                 return PackageManager.PERMISSION_GRANTED;
             }
-            
+
+            // Legacy Shizuku clients use ContextCompat/ActivityCompat to
+            // check the moe.shizuku.manager.permission.API_V23 Android
+            // permission. Answer from the VirtualShizuku grant store so the
+            // UI matches the VirtualShizuku manager toggle (the
+            // PackageManager.checkPermission path is hooked separately).
+            if (top.niunaijun.blackbox.utils.VirtualShizukuCompat
+                    .isShizukuPermission(permission)) {
+                String pkg = BActivityThread.getAppPackageName();
+                return top.niunaijun.blackbox.utils.VirtualShizukuCompat
+                        .checkPermission(permission, pkg);
+            }
+
             return method.invoke(who, args);
         }
     }
