@@ -81,7 +81,11 @@ public final class VirtualDebugAgent {
                     if (libs != null) {
                         for (File lib : libs) {
                             if (lib.isFile() && lib.getName().endsWith(".so")) {
-                                lib.setExecutable(true, false);
+                                try {
+                                    android.system.Os.chmod(lib.getAbsolutePath(), 0755);
+                                } catch (Throwable ignored) {
+                                    lib.setExecutable(true, false);
+                                }
                             }
                         }
                     }

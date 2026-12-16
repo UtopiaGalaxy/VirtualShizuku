@@ -216,7 +216,11 @@ public class VirtualShizukuProcessService extends Service {
                     // Existing virtual installs were extracted by older
                     // builds without the execute bit. Native helpers such
                     // as GKD's libprivkitstarter.so are exec'd directly.
-                    f.setExecutable(true, false);
+                    try {
+                        android.system.Os.chmod(f.getAbsolutePath(), 0755);
+                    } catch (Throwable ignored) {
+                        f.setExecutable(true, false);
+                    }
                 }
             }
         } catch (Throwable ignored) {
