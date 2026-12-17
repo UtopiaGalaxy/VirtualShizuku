@@ -2,6 +2,7 @@ package dev.injectadb.integration;
 
 import dev.injectadb.api.VirtualContainer;
 import dev.injectadb.api.VirtualDiagnostics;
+import dev.injectadb.virtualshizuku.debug.DebugAgentRegistry;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -360,6 +361,32 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public String foregroundPackage() {
+        try {
+            String systemDir = systemDirPath();
+            File agents = new File(new File(systemDir, "vshizuku-debug"), "agents");
+            File[] files = agents.listFiles();
+            List<DebugAgentRegistry.Entry> entries = new ArrayList<>();
+            if (files != null) {
+                for (File file : files) {
+                    if (!file.isFile() || !file.getName().endsWith(".agent")) continue;
+                    DebugAgentRegistry.Entry entry =
+                            DebugAgentRegistry.parse(readSmall(file));
+                    if (entry != null) entries.add(entry);
+                }
+            }
+            DebugAgentRegistry.Entry selected =
+                    DebugAgentRegistry.select(entries, null);
+            if (selected != null) {
+                VirtualDiagnostics.log("container foreground registry pkg="
+                        + selected.packageName + " pid=" + selected.pid
+                        + " active=" + selected.active);
+                return selected.packageName;
+            }
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("container foreground registry failed: " + t);
+        }
+        // Compatibility fallback for agents from older builds that still
+        // write the single foreground file.
         try {
             String systemDir = systemDirPath();
             File dir = new File(systemDir, "vshizuku-debug");
