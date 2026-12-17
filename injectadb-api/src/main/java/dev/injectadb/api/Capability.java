@@ -12,6 +12,7 @@ public enum Capability {
     CLIPBOARD,
     FILE_ACCESS,
     SETTINGS_WRITE,
+    APP_OPS_READ,
     APP_OPS_WRITE,
     SHELL_COMMANDS,
     USER_SERVICE,
