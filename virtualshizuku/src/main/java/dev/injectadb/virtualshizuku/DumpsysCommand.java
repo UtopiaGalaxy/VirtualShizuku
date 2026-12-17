@@ -3,6 +3,7 @@ package dev.injectadb.virtualshizuku;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualDiagnostics;
+import dev.injectadb.virtualshizuku.service.DumpWriter;
 import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
 import java.util.List;
@@ -66,9 +67,10 @@ public final class DumpsysCommand implements VirtualCommand {
             case "user":
                 return ok("Current user: 0\nUserInfo{0:Owner:13}\n");
             case "services":
-                return ok("VirtualShizuku service list:\n"
-                        + "  package\n  activity\n  appops\n  settings\n  window\n"
-                        + "  display\n  power\n  input\n");
+                return ok(new DumpWriter().section("VirtualShizuku service list")
+                        .list(java.util.Arrays.asList("package", "activity", "appops",
+                                "settings", "window", "display", "power", "input"))
+                        .toString());
             case "connectivity":
                 return ok("Virtual network state: "
                         + (state.airplaneMode() ? "airplane-mode" : "connected")
@@ -105,11 +107,13 @@ public final class DumpsysCommand implements VirtualCommand {
             case "SurfaceFlinger":
                 return ok("Virtual display size: " + services.display.effectiveSize() + "\n");
             case "alarm":
-                return ok("Virtual alarm manager:\n"
-                        + "  pending alarms: 0\n  next wakeup: none\n");
+                return ok(new DumpWriter().section("Virtual alarm manager")
+                        .field("pending alarms", 0).field("next wakeup", "none")
+                        .toString());
             case "jobscheduler":
-                return ok("Virtual job scheduler:\n"
-                        + "  registered jobs: 0\n  active jobs: 0\n");
+                return ok(new DumpWriter().section("Virtual job scheduler")
+                        .field("registered jobs", 0).field("active jobs", 0)
+                        .toString());
             default:
                 return new ShellCommandHandler.ShellResult(127, "",
                         "Can't find service: " + service + "\n");
@@ -117,17 +121,18 @@ public final class DumpsysCommand implements VirtualCommand {
     }
 
     private ShellCommandHandler.ShellResult battery() {
-        return ok("Current Battery Service state:\n"
-                + "  AC powered: true\n"
-                + "  USB powered: false\n"
-                + "  Wireless powered: false\n"
-                + "  status: 2\n"
-                + "  health: 2\n"
-                + "  present: true\n"
-                + "  level: " + services.power.batteryLevel() + "\n"
-                + "  scale: 100\n"
-                + "  voltage: 4000\n"
-                + "  temperature: 300\n");
+        return ok(new DumpWriter().section("Current Battery Service state")
+                .field("AC powered", true)
+                .field("USB powered", false)
+                .field("Wireless powered", false)
+                .field("status", 2)
+                .field("health", 2)
+                .field("present", true)
+                .field("level", services.power.batteryLevel())
+                .field("scale", 100)
+                .field("voltage", 4000)
+                .field("temperature", 300)
+                .toString());
     }
 
     private ShellCommandHandler.ShellResult activity(String requestingPackage, ParsedArgs rest) {
