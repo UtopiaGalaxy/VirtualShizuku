@@ -148,7 +148,7 @@ public final class VirtualShizukuService extends Binder {
                     boolean handled = false;
                     RemoteTransactRouter.Outcome outcome = null;
                     if (router != null && target != null) {
-                        outcome = router.route(pkg,
+                        outcome = router.route(pkg, target,
                                 target.getInterfaceDescriptor(), targetCode, inner, reply, targetFlags);
                         handled = outcome == RemoteTransactRouter.Outcome.HANDLED;
                     }

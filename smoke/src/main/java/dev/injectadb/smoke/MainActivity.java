@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         int uid = transactInt(service, ShizukuProtocol.TX_GET_UID);
         Log.i(TAG, "getVersion=" + version + " getUid=" + uid);
         if (version != 13 || uid != 2000) return false;
+        if (!BinderSmoke.run(service)) return false;
 
         // newProcess: pm list packages through the Virtual Shell
         Parcel data = Parcel.obtain();

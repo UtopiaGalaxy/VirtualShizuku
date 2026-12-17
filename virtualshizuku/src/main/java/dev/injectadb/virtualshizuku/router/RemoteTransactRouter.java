@@ -22,6 +22,25 @@ public final class RemoteTransactRouter {
     public interface Handler {
         boolean transact(String requestingPackage, int code, Object data, Object reply, int flags)
                 throws Exception;
+
+        /**
+         * Target-aware variant used by handlers that need to inspect/reuse
+         * the original wrapped binder. Defaults to the legacy descriptor-only
+         * method so existing handlers and lambdas stay source compatible.
+         */
+        default boolean transact(String requestingPackage, Object target, int code,
+                                 Object data, Object reply, int flags) throws Exception {
+            return transact(requestingPackage, code, data, reply, flags);
+        }
+
+        /**
+         * Optional per-transaction capability. Returning null falls back to
+         * the capability registered for the descriptor.
+         */
+        default Capability capability(String requestingPackage, Object target,
+                                      int code, Object data) {
+            return null;
+        }
     }
 
     public enum Outcome { HANDLED, DENIED_BY_POLICY, NO_HANDLER, NOT_HANDLED, ERROR }
@@ -45,16 +64,40 @@ public final class RemoteTransactRouter {
 
     public Outcome route(String requestingPackage, String descriptor, int code,
                          Object data, Object reply, int flags) {
-        Capability cap = dev.injectadb.api.Compat.getOrDefault(capabilities, descriptor, Capability.SHELL_COMMANDS);
+        return route(requestingPackage, null, descriptor, code, data, reply, flags);
+    }
+
+    /**
+     * Route a wrapped transaction while passing the original target binder
+     * through as an opaque object. The pure-Java router never dereferences
+     * it; Android handlers use it to reach an explicit container proxy.
+     */
+    public Outcome route(String requestingPackage, Object target, String descriptor,
+                         int code, Object data, Object reply, int flags) {
+        Handler handler = handlers.get(descriptor);
+        Capability cap = null;
+        if (handler != null) {
+            try {
+                cap = handler.capability(requestingPackage, target, code, data);
+            } catch (Exception ignored) {
+                // A failing capability resolver must fall back to descriptor
+                // policy rather than skipping the check.
+            }
+        }
+        if (cap == null) {
+            cap = dev.injectadb.api.Compat.getOrDefault(capabilities, descriptor,
+                    Capability.SHELL_COMMANDS);
+        }
         PolicyEngine.Decision decision = policy.check(requestingPackage, cap,
                 "transactRemote " + descriptor + " code=" + code);
         policy.audit(requestingPackage, cap, "transactRemote " + descriptor + " code=" + code, decision);
         if (decision != PolicyEngine.Decision.ALLOW) return Outcome.DENIED_BY_POLICY;
-        Handler handler = handlers.get(descriptor);
         if (handler == null) return Outcome.NO_HANDLER;
         try {
-            return handler.transact(requestingPackage, code, data, reply, flags)
-                    ? Outcome.HANDLED : Outcome.NOT_HANDLED;
+            boolean handled = target != null
+                    ? handler.transact(requestingPackage, target, code, data, reply, flags)
+                    : handler.transact(requestingPackage, code, data, reply, flags);
+            return handled ? Outcome.HANDLED : Outcome.NOT_HANDLED;
         } catch (Exception e) {
             return Outcome.ERROR;
         }

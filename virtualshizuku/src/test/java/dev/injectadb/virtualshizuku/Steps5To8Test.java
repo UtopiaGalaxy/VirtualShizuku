@@ -92,6 +92,43 @@ public final class Steps5To8Test {
                 == RemoteTransactRouter.Outcome.HANDLED);
         check("router unknown denied", router.route("x", "com.unknown.IFoo", 1, null, null, 0)
                 == RemoteTransactRouter.Outcome.NO_HANDLER);
+        Object fakeTarget = new Object();
+        RemoteTransactRouter targetRouter = new RemoteTransactRouter(allowAll);
+        targetRouter.register(RemoteTransactRouter.Descriptors.PACKAGE_MANAGER,
+                Capability.PACKAGE_VISIBILITY, new RemoteTransactRouter.Handler() {
+                    @Override public boolean transact(String pkg, int code, Object data,
+                                                      Object reply, int flags) {
+                        return false;
+                    }
+                    @Override public boolean transact(String pkg, Object target, int code,
+                                                      Object data, Object reply, int flags) {
+                        return target == fakeTarget && code == 7;
+                    }
+                });
+        check("router target-aware handled", targetRouter.route("x", fakeTarget,
+                RemoteTransactRouter.Descriptors.PACKAGE_MANAGER, 7, null, null, 0)
+                == RemoteTransactRouter.Outcome.HANDLED);
+        PolicyEngine denyFreeze = new PolicyEngine() {
+            public Decision check(String p, Capability c, String d) {
+                return c == Capability.PACKAGE_FREEZE ? Decision.DENY : Decision.ALLOW;
+            }
+            public void audit(String p, Capability c, String d, Decision dec) {}
+        };
+        RemoteTransactRouter capabilityRouter = new RemoteTransactRouter(denyFreeze);
+        capabilityRouter.register(RemoteTransactRouter.Descriptors.PACKAGE_MANAGER,
+                Capability.PACKAGE_VISIBILITY, new RemoteTransactRouter.Handler() {
+                    @Override public boolean transact(String pkg, int code, Object data,
+                                                      Object reply, int flags) {
+                        return false;
+                    }
+                    @Override public Capability capability(String pkg, Object target,
+                                                           int code, Object data) {
+                        return Capability.PACKAGE_FREEZE;
+                    }
+                });
+        check("router handler capability checked", capabilityRouter.route("x", fakeTarget,
+                RemoteTransactRouter.Descriptors.PACKAGE_MANAGER, 8, null, null, 0)
+                == RemoteTransactRouter.Outcome.DENIED_BY_POLICY);
 
         // Step 7 user service registry
         UserServiceRegistry registry = new UserServiceRegistry(new UserServiceRegistry.Host() {

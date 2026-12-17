@@ -21,6 +21,7 @@ import dev.injectadb.virtualshizuku.userservice.UserServiceRegistry;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback;
+import top.niunaijun.blackboxa.virtualshizuku.binder.VirtualProxyTransactHandler;
 import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
 import top.niunaijun.blackboxa.virtualshizuku.debug.VirtualDebugAgent;
 
@@ -96,7 +97,10 @@ public final class VirtualShizukuManager {
                         dev.injectadb.virtualshizuku.VirtualDeviceState.STATE_FILE_NAME));
         VirtualShellDefaults.seed(shell, appContext);
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
-        this.service.setRouter(new RemoteTransactRouter(policy));
+        RemoteTransactRouter router = new RemoteTransactRouter(policy);
+        router.register(RemoteTransactRouter.Descriptors.PACKAGE_MANAGER,
+                Capability.PACKAGE_VISIBILITY, new VirtualProxyTransactHandler());
+        this.service.setRouter(router);
         this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));
         // Warm the dedicated :vshizuku process in the background so the
         // first bindUserService from a virtual app does not pay the full

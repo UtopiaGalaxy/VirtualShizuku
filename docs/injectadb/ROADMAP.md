@@ -21,6 +21,11 @@
 - `ShizukuBinderWrapper` targets in compatibility-matrix order:
   PMS, AMS, Input, Window, AppOps, Clipboard, ...
 - Acceptance: first management app (e.g. Hail-class) freezes/unfreezes
+- Phase 3A: target-aware `transactRemote` routing plus read-only
+  `IPackageManager` (`getPackageInfo`, `getApplicationInfo`,
+  `getInstalledPackages`, `getInstalledApplications`,
+  `getPackagesForUid`) through an exact, hook-verified Bcore proxy;
+  AMS/Window/AppOps/Clipboard and freeze/install mutations are next.
 
 ## Phase 4 — UserService simulation
 - `bindUserService()` starts the service in a virtual/host-service process

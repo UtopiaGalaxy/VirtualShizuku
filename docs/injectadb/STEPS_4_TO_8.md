@@ -26,6 +26,10 @@ build environment and a device.
   Parcel arguments for IPackageManager/IActivityManager/etc. are the
   next layer, to be written against each Android version's AIDL shapes
   and validated on device/CI.
+  Phase 3A now provides target-aware routing, runtime
+  `Stub.TRANSACTION_*` resolution, a common Parcel codec, and read-only
+  `IPackageManager` support through enabled Bcore proxy hooks; see
+  `BINDER_ROUTING.md`.
 - Step 7 UserService: `UserServiceRegistry` with add/peek/remove/daemon
   semantics; VirtualShizukuService parses UserServiceArgs bundles and
   delivers the binder via IShizukuServiceConnection.connected. The
