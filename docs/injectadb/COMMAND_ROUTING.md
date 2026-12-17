@@ -83,8 +83,10 @@ and the virtual Android service namespaces (`window`, `display`, `user`,
 `connectivity`, `notification`, `power`, `bluetooth_manager`).
 
 `cmd` stays a dynamic service dispatcher because its service namespace is
-runtime-selectable; each registered service still reuses the schema-routed
-handler above. File utilities in `VirtualFileCommands` are now registered
+runtime-selectable; it is registered through `CommandSchema` with root
+pass-through, then each selected service reuses the schema-routed handler
+above so the child validates its own options. File utilities in
+`VirtualFileCommands` are now registered
 through `CommandSchema` as well; their legacy body still handles the actual
 argument semantics (GNU-style `-name`, `-n/-c`, `test -eq` operators), while
 the schema declares the accepted option surface and resolves paths through

@@ -39,6 +39,8 @@ public final class ContentCommand extends SchemaCommand {
     private static ShellCommandHandler.ShellResult executeSub(VirtualSettingsService settings,
                                                                CommandContext context,
                                                                ParsedArgs parsed, String sub) {
+        int userId = parsed.userId();
+        if (userId < 0) return error("content: invalid --user value\n");
         String uri = parsed.value("--uri");
         if (uri == null || !uri.startsWith("content://settings/")) {
             return unsupported("content " + sub + " (only settings URIs)");
@@ -66,13 +68,14 @@ public final class ContentCommand extends SchemaCommand {
             StringBuilder out = new StringBuilder();
             int row = 0;
             if (name != null) {
-                String value = settings.get(namespace, name, null);
+                String value = settings.get(userId, namespace, name, null);
                 if (value != null) {
                     out.append("Row: ").append(row++).append(" name=").append(name)
                             .append(", value=").append(value).append("\n");
                 }
             } else {
-                for (Map.Entry<String, String> entry : settings.list(namespace).entrySet()) {
+                for (Map.Entry<String, String> entry
+                        : settings.list(userId, namespace).entrySet()) {
                     out.append("Row: ").append(row++).append(" name=")
                             .append(entry.getKey())
                             .append(", value=").append(entry.getValue()).append("\n");
@@ -90,12 +93,12 @@ public final class ContentCommand extends SchemaCommand {
             if (key == null || value == null) {
                 return error("content " + sub + ": missing name/value\n");
             }
-            settings.put(namespace, key, value);
+            settings.put(userId, namespace, key, value);
             return ok(("insert".equals(sub) ? "Inserted" : "Updated") + " 1 row\n");
         }
         if ("delete".equals(sub)) {
-            if (name != null) settings.delete(namespace, name);
-            else settings.deleteNamespace(namespace);
+            if (name != null) settings.delete(userId, namespace, name);
+            else settings.deleteNamespace(userId, namespace);
             return ok("Deleted 1 row\n");
         }
         return unsupported("content " + sub);

@@ -4,11 +4,11 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 
 /**
- * {@code cmd <service> ...} dispatcher. Registered services (package,
- * activity, appops, input, ...) reuse the same handlers as their top-level
- * aliases, so option parsing and virtual state stay identical.
+ * {@code cmd <service> ...} dynamic dispatcher. The selected service reuses
+ * its schema-routed top-level handler, so option validation is done by that
+ * child command after dispatch.
  */
-public final class CmdCommand implements VirtualCommand {
+public final class CmdCommand extends SchemaCommand {
     private static final String[] SERVICES = {
             "package", "activity", "appops", "input",
             "window", "user", "connectivity", "notification", "power",
@@ -18,11 +18,17 @@ public final class CmdCommand implements VirtualCommand {
     private final CommandRouter router;
 
     public CmdCommand(CommandRouter router) {
+        super(buildSchema(router));
         this.router = router;
     }
 
-    @Override public String name() {
-        return "cmd";
+    private static CommandSchema buildSchema(CommandRouter router) {
+        return CommandSchema.builder("cmd")
+                .capability(Capability.SHELL_COMMANDS)
+                .flag("-l", "--list")
+                .allowUnknownOptions(true)
+                .handle((ctx, args) -> dispatch(router, ctx))
+                .build();
     }
 
     @Override public Capability capability(CommandContext context) {
@@ -34,7 +40,8 @@ public final class CmdCommand implements VirtualCommand {
         return target.capability(context.shift(1, service));
     }
 
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
+    private static ShellCommandHandler.ShellResult dispatch(CommandRouter router,
+                                                            CommandContext context) {
         if (context.args.length == 0) return error("cmd: no service\n");
         String service = context.args[0];
         if ("-l".equals(service) || "--list".equals(service) || "list".equals(service)) {
@@ -47,9 +54,6 @@ public final class CmdCommand implements VirtualCommand {
         }
         VirtualCommand target = isService(service) ? router.find(service) : null;
         if (target == null) {
-            // Some namespaces are only meaningful through cmd (notification,
-            // connectivity, ...); report the supported set instead of silently
-            // running a host command.
             return new ShellCommandHandler.ShellResult(127, "",
                     "Unsupported cmd service in VirtualShizuku yet: " + service
                             + "\nSupported: " + supportedServices() + "\n");
@@ -64,7 +68,7 @@ public final class CmdCommand implements VirtualCommand {
         return false;
     }
 
-    private String supportedServices() {
+    private static String supportedServices() {
         StringBuilder out = new StringBuilder();
         for (String name : SERVICES) {
             if (out.length() > 0) out.append(", ");

@@ -38,6 +38,7 @@ public final class CommandSchema {
         private final Map<String, Builder> children = new LinkedHashMap<>();
         private Capability capability;
         private Handler handler;
+        private boolean allowUnknownOptions;
 
         private Builder(Builder parent, String name) {
             this.parent = parent;
@@ -70,6 +71,16 @@ public final class CommandSchema {
         }
 
         /**
+         * Dynamic dispatchers (such as cmd) opt out of root option validation
+         * and pass the original argv to the selected child command, which
+         * validates its own options.
+         */
+        public Builder allowUnknownOptions(boolean allow) {
+            allowUnknownOptions = allow;
+            return this;
+        }
+
+        /**
          * Creates a child builder attached to this tree and returns the child.
          * Configure it and call {@link #build()} (or {@link #end()} then keep
          * adding siblings through the parent variable).
@@ -96,7 +107,8 @@ public final class CommandSchema {
         }
 
         private Node toNode() {
-            Node node = new Node(name, aliases, values, flags, capability, handler);
+            Node node = new Node(name, aliases, values, flags, capability, handler,
+                    allowUnknownOptions);
             for (Builder child : children.values()) node.children.add(child.toNode());
             return node;
         }
@@ -115,16 +127,18 @@ public final class CommandSchema {
         final Set<String> flags;
         final Capability capability;
         final Handler handler;
+        final boolean allowUnknownOptions;
         final List<Node> children = new ArrayList<>();
 
         Node(String name, List<String> aliases, Set<String> values, Set<String> flags,
-             Capability capability, Handler handler) {
+             Capability capability, Handler handler, boolean allowUnknownOptions) {
             this.name = name;
             this.aliases = new ArrayList<>(aliases);
             this.values = new LinkedHashSet<>(values);
             this.flags = new LinkedHashSet<>(flags);
             this.capability = capability;
             this.handler = handler;
+            this.allowUnknownOptions = allowUnknownOptions;
         }
 
         boolean matches(String token) {
@@ -186,11 +200,13 @@ public final class CommandSchema {
             allowed.addAll(step.values);
             allowed.addAll(step.flags);
         }
-        for (String option : parsed.seenOptions()) {
-            if (!allowed.contains(option)) {
-                return ShellCommandHandler.ShellResult.error(
-                        "Error: Unknown option: " + option + "\n"
-                                + "usage: " + commandPath(path) + " [options]\n");
+        if (!node.allowUnknownOptions) {
+            for (String option : parsed.seenOptions()) {
+                if (!allowed.contains(option)) {
+                    return ShellCommandHandler.ShellResult.error(
+                            "Error: Unknown option: " + option + "\n"
+                                    + "usage: " + commandPath(path) + " [options]\n");
+                }
             }
         }
         if (node.handler == null) {

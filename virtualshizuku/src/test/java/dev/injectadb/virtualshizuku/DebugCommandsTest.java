@@ -258,6 +258,23 @@ public final class DebugCommandsTest {
                 shell.execute("x", "ls --bogus").exitCode != 0
                         && shell.execute("x", "ls --bogus").stderr
                         .contains("Unknown option: --bogus"));
+        check("cmd delegates child schema validation",
+                shell.execute("x", "cmd package list packages").stdout
+                        .contains("package:com.example.a")
+                        && shell.execute("x", "cmd package list --bogus packages")
+                        .exitCode == 1
+                        && shell.execute("x", "cmd package list --bogus packages").stderr
+                        .contains("Unknown option: --bogus"));
+        check("content --user isolation",
+                shell.execute("x", "content insert --user 10 --uri "
+                        + "content://settings/global --bind name:s:content_key "
+                        + "--bind value:s:content_value").exitCode == 0
+                        && shell.execute("x", "content query --user 10 --uri "
+                        + "content://settings/global --where \"name='content_key'\"").stdout
+                        .contains("value=content_value")
+                        && shell.execute("x", "content query --uri "
+                        + "content://settings/global --where \"name='content_key'\"").stdout
+                        .equals(""));
 
         VirtualShell.DeviceSink device = new VirtualShell.DeviceSink() {
             public dev.injectadb.api.ShellCommandHandler.ShellResult input(String[] a) {
