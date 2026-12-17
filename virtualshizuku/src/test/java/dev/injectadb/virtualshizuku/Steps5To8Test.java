@@ -56,6 +56,31 @@ public final class Steps5To8Test {
             public String uiTree() { return "<hierarchy><node text=\"hi\"/></hierarchy>"; }
             public int displayWidth() { return 1080; }
             public int displayHeight() { return 2400; }
+            @Override public boolean injectTap(String target, int x, int y) {
+                log.add("tap-target:" + target);
+                return injectTap(x, y);
+            }
+            @Override public boolean injectSwipe(String target,
+                                                 int a, int b, int c, int d, int dur) {
+                log.add("swipe-target:" + target);
+                return true;
+            }
+            @Override public boolean injectKey(String target, int code) {
+                log.add("key-target:" + target);
+                return injectKey(code);
+            }
+            @Override public boolean injectText(String target, String t) {
+                log.add("text-target:" + target);
+                return injectText(t);
+            }
+            @Override public byte[] screenshot(String target) {
+                log.add("screenshot-target:" + target);
+                return screenshot();
+            }
+            @Override public String uiTree(String target) {
+                log.add("ui-target:" + target);
+                return uiTree();
+            }
         }, allowAll, null);
         agent.setCurrentPackage("com.agent");
 
@@ -77,11 +102,27 @@ public final class Steps5To8Test {
         check("settings list", shell.execute("x", "settings put secure foo bar").exitCode == 0
                 && shell.execute("x", "settings list secure").stdout.contains("foo=bar"));
         check("input tap bounds ok", shell.execute("x", "input tap 10 20").exitCode == 0);
+        check("input explicit target",
+                shell.execute("x", "input --target com.other tap 10 20").exitCode == 0
+                        && log.contains("tap-target:com.other"));
+        check("input target after subcommand",
+                shell.execute("x", "input tap 10 20 --target com.other").exitCode == 0);
+        check("input rejects unknown option",
+                shell.execute("x", "input tap --bogus 10 20").exitCode != 0
+                        && shell.execute("x", "input tap --bogus 10 20").stderr
+                        .contains("Unknown option: --bogus"));
         check("input tap out of bounds", shell.execute("x", "input tap 9999 20").exitCode != 0);
         check("input keyevent name", shell.execute("x", "input keyevent KEYCODE_BACK").exitCode == 0
                 && log.contains("key:4"));
         check("screencap via agent", shell.execute("x", "screencap").stdout.contains("3 bytes"));
+        check("screencap explicit target",
+                shell.execute("x", "screencap --target com.other").stdout.contains("3 bytes")
+                        && log.contains("screenshot-target:com.other"));
         check("uiautomator via agent", shell.execute("x", "uiautomator dump").stdout.contains("hierarchy"));
+        check("uiautomator explicit target",
+                shell.execute("x", "uiautomator dump --target com.other")
+                        .stdout.contains("hierarchy")
+                        && log.contains("ui-target:com.other"));
 
         // Step 6 router
         RemoteTransactRouter router = new RemoteTransactRouter(allowAll);

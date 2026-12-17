@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.utils.VirtualDebugLog;
 import dev.injectadb.api.VirtualDiagnostics;
+import dev.injectadb.virtualshizuku.debug.DebugAgentRegistry;
 
 /**
  * Injected into each virtual app process. It owns the target app's real view
@@ -54,7 +55,8 @@ import dev.injectadb.api.VirtualDiagnostics;
 public final class VirtualDebugAgent {
     private static final String TAG = "VirtualDebugAgent";
     private static final String DIR_NAME = "vshizuku-debug";
-    private static final String FOREGROUND_FILE = "foreground";
+    private static final String AGENTS_DIR = "agents";
+    private static final String AGENT_SUFFIX = ".agent";
 
     private static final Object LOCK = new Object();
     private static boolean started;
@@ -62,8 +64,10 @@ public final class VirtualDebugAgent {
     private static String sSocketName;
     private static Application sApp;
     private static volatile Activity resumedActivity;
-    private static volatile String sLastForegroundLine;
-    private static boolean sForegroundLogged;
+    private static volatile boolean sActive;
+    private static volatile String sLastIdentity;
+    private static volatile File sAgentFile;
+    private static boolean sRegisteredLogged;
 
     private VirtualDebugAgent() {}
 
@@ -72,7 +76,8 @@ public final class VirtualDebugAgent {
         VirtualDiagnostics.log("onActivityResumed pkg=" + sPackage
                 + " pid=" + Process.myPid() + " activity=" + activity.getClass().getName());
         resumedActivity = activity;
-        refreshForeground();
+        sActive = true;
+        refreshAgent(true);
     }
 
     public static void start(String packageName, String processName, Application application) {
@@ -117,6 +122,8 @@ public final class VirtualDebugAgent {
             }
             sSocketName = "virtualshizuku-debug-" + Integer.toHexString(packageName.hashCode())
                     + "-" + Process.myPid();
+            File agentDir = new File(new File(BEnvironment.getSystemDir(), DIR_NAME), AGENTS_DIR);
+            sAgentFile = new File(agentDir, Process.myPid() + AGENT_SUFFIX);
             try {
                 final LocalServerSocket server = new LocalServerSocket(sSocketName);
                 VirtualDiagnostics.log("socket server created name=" + sSocketName
@@ -129,28 +136,41 @@ public final class VirtualDebugAgent {
                         + " error=" + t);
                 Log.w(TAG, "debug socket unavailable: " + t);
             }
+            // Register an inactive entry immediately so a target can be
+            // resolved by package before the first activity resumes.
+            refreshAgent(true);
             application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
                 @Override public void onActivityStarted(Activity a) {}
                 @Override public void onActivityResumed(Activity a) {
                     resumedActivity = a;
-                    refreshForeground();
+                    sActive = true;
+                    refreshAgent(true);
                 }
-                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityPaused(Activity a) {
+                    if (a == resumedActivity) {
+                        sActive = false;
+                        refreshAgent(true);
+                    }
+                }
                 @Override public void onActivityStopped(Activity a) {}
                 @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
                 @Override public void onActivityDestroyed(Activity a) {
-                    if (resumedActivity == a) resumedActivity = null;
+                    if (resumedActivity == a) {
+                        resumedActivity = null;
+                        sActive = false;
+                        refreshAgent(true);
+                    }
                 }
             });
             // Some container builds do not dispatch Application lifecycle
-            // callbacks to virtual activities. Poll the live view roots so the
-            // foreground file and resumed activity are still registered.
+            // callbacks to virtual activities. Poll the live view roots so an
+            // activity is discovered and its agent entry stays registered.
             Thread foregroundPoller = new Thread(new Runnable() {
                 @Override public void run() {
                     while (true) {
                         try {
-                            refreshForeground();
+                            refreshAgent(false);
                             Thread.sleep(100);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
@@ -186,65 +206,68 @@ public final class VirtualDebugAgent {
         return null;
     }
 
-    private static void refreshForeground() {
-        Activity activity = resumedActivity;
-        if (activity == null || activity.isFinishing()) activity = activityFromViews();
-        if (activity == null) return;
-        resumedActivity = activity;
-        String pkg = sPackage;
-        if (pkg == null || sSocketName == null) return;
-        String line = pkg + " " + Process.myPid() + " " + sSocketName + "\n";
-        if (line.equals(sLastForegroundLine)) return;
-        try {
-            File dir = new File(BEnvironment.getSystemDir(), DIR_NAME);
-            boolean created = false;
-            if (!dir.exists()) dir.mkdirs();
-            created = dir.exists();
-            File tmp = new File(dir, FOREGROUND_FILE + "." + Process.myPid() + ".tmp");
-            File out = new File(dir, FOREGROUND_FILE);
-            VirtualDiagnostics.log("foreground write pkg=" + pkg
-                    + " pid=" + Process.myPid()
-                    + " dir=" + dir.getAbsolutePath()
-                    + " dirExists=" + created
-                    + " tmp=" + tmp.getAbsolutePath()
-                    + " out=" + out.getAbsolutePath()
-                    + " line=" + line.trim());
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(line.getBytes(StandardCharsets.UTF_8));
+    private static void refreshAgent(boolean force) {
+        synchronized (LOCK) {
+            Activity activity = resumedActivity;
+            boolean discovered = false;
+            if (activity == null || activity.isFinishing()) {
+                activity = activityFromViews();
+                if (activity != null) {
+                    resumedActivity = activity;
+                    sActive = true;
+                    discovered = true;
+                } else {
+                    if (sActive) {
+                        sActive = false;
+                        force = true;
+                    }
+                }
             }
-            boolean renamed = tmp.renameTo(out);
-            if (!renamed) {
-                try (FileOutputStream fos = new FileOutputStream(out)) {
+            String pkg = sPackage;
+            String socket = sSocketName;
+            File file = sAgentFile;
+            if (pkg == null || socket == null || file == null) return;
+            String identity = pkg + " " + Process.myPid() + " " + socket
+                    + " " + (sActive ? "1" : "0");
+            if (!force && !discovered && identity.equals(sLastIdentity) && file.isFile()) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            DebugAgentRegistry.Entry entry = new DebugAgentRegistry.Entry(
+                    pkg, Process.myPid(), socket, sActive, now);
+            String line = DebugAgentRegistry.format(entry) + "\n";
+            try {
+                File dir = file.getParentFile();
+                if (dir != null && !dir.exists()) dir.mkdirs();
+                File tmp = new File(dir, file.getName() + "." + Process.myPid() + ".tmp");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
                     fos.write(line.getBytes(StandardCharsets.UTF_8));
                 }
-                tmp.delete();
-            }
-            String content = "";
-            try {
-                byte[] buf = new byte[256];
-                try (java.io.FileInputStream in = new java.io.FileInputStream(out)) {
-                    int n = in.read(buf);
-                    if (n > 0) content = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+                boolean renamed = tmp.renameTo(file);
+                if (!renamed) {
+                    try (FileOutputStream fos = new FileOutputStream(file)) {
+                        fos.write(line.getBytes(StandardCharsets.UTF_8));
+                    }
+                    tmp.delete();
                 }
-            } catch (Throwable ignored) {
-            }
-            VirtualDiagnostics.log("foreground written pkg=" + pkg
-                    + " renamed=" + renamed
-                    + " exists=" + out.isFile()
-                    + " length=" + out.length()
-                    + " canonical=" + out.getCanonicalPath()
-                    + " content=" + content);
-            sLastForegroundLine = line;
-            if (!sForegroundLogged) {
-                sForegroundLogged = true;
-                Log.i(TAG, "foreground registered " + pkg + " pid=" + Process.myPid());
-            }
-        } catch (Throwable t) {
-            VirtualDiagnostics.log("foreground write failed pkg=" + pkg
-                    + " pid=" + Process.myPid() + " error=" + t);
-            if (!sForegroundLogged) {
-                sForegroundLogged = true;
-                Log.w(TAG, "foreground write failed: " + t);
+                sLastIdentity = identity;
+                VirtualDiagnostics.log("agent registered pkg=" + pkg
+                        + " pid=" + Process.myPid()
+                        + " active=" + sActive
+                        + " file=" + file.getAbsolutePath()
+                        + " renamed=" + renamed);
+                if (!sRegisteredLogged) {
+                    sRegisteredLogged = true;
+                    Log.i(TAG, "agent registered " + pkg + " pid=" + Process.myPid()
+                            + " active=" + sActive);
+                }
+            } catch (Throwable t) {
+                VirtualDiagnostics.log("agent register failed pkg=" + pkg
+                        + " pid=" + Process.myPid() + " error=" + t);
+                if (!sRegisteredLogged) {
+                    sRegisteredLogged = true;
+                    Log.w(TAG, "agent register failed: " + t);
+                }
             }
         }
     }

@@ -14,7 +14,7 @@ public final class UiAutomatorCommand extends SchemaCommand {
                                               VirtualFileService files) {
         CommandSchema.Builder root = CommandSchema.builder("uiautomator")
                 .capability(Capability.UI_TREE)
-                .value("--user", "--display")
+                .value("--user", "--display", "--target")
                 .flag("-e", "--compressed", "-h", "--help")
                 .handle((ctx, args) -> {
                     String first = args.positional(0);
@@ -36,7 +36,9 @@ public final class UiAutomatorCommand extends SchemaCommand {
                     "Unsupported in VirtualShizuku yet: uiautomator\n");
         }
         String path = args.positional(0);
-        ShellCommandHandler.ShellResult result = device.uiDump(context.pkg, context.args);
+        String target = args.value("--target");
+        ShellCommandHandler.ShellResult result =
+                device.uiDump(context.pkg, target, context.args);
         if (result.exitCode == 0 && path != null && !path.startsWith("-")) {
             String real = files.resolveShellPath(context.pkg, path);
             if (real == null) {

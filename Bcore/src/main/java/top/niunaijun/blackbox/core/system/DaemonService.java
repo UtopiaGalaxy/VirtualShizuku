@@ -44,17 +44,17 @@ public class DaemonService extends Service {
         Log.d(TAG, "DaemonService onStartCommand");
         
         try {
-            
-            Intent innerIntent = new Intent(this, DaemonInnerService.class);
-            startService(innerIntent);
-            
-            
+            // Enter the foreground before spawning any helper service so
+            // Android O+ background-start restrictions do not reject the
+            // inner startService call.
             if (BuildCompat.isOreo()) {
                 if (!startForegroundService()) {
                     Log.w(TAG, "Failed to start foreground service, falling back to regular service");
                     return START_STICKY;
                 }
             }
+            Intent innerIntent = new Intent(this, DaemonInnerService.class);
+            startService(innerIntent);
             
             Log.d(TAG, "DaemonService started successfully");
             return START_STICKY;
@@ -146,14 +146,9 @@ public class DaemonService extends Service {
             Log.i(TAG, "DaemonInnerService -> onStartCommand");
             
             try {
-                
-                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                if (nm != null) {
-                    nm.cancel(NOTIFY_ID);
-                    Log.d(TAG, "Notification cancelled successfully");
-                }
-                
-                
+                // Keep the outer DaemonService's foreground notification: it
+                // shares NOTIFY_ID and is the visible proof that the daemon
+                // process is being kept alive.
                 stopSelf();
                 return START_NOT_STICKY;
                 

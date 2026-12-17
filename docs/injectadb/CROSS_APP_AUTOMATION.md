@@ -1,0 +1,53 @@
+# Cross-app background automation
+
+This document covers the host-side behavior needed when an automation app
+switches between several virtual apps while the UI is not always on the same
+app.
+
+## Background persistence
+
+- The Bcore daemon (`DaemonService`) is enabled by default in
+  `BlackBoxLoader.kt`; existing installs that explicitly turned the setting
+  off keep their stored choice.
+- `:vshizuku` is started as a foreground service by the host main process and
+  returns `START_STICKY`. A reboot/package-update receiver starts it again.
+- The host app still needs the usual device-level exemptions on aggressive
+  OEM ROMs (battery optimization / autostart). Android can always reclaim a
+  process, so the foreground notification is the visible guarantee that the
+  service is running.
+- Individual virtual app processes (`:pN`) are still ordinary cached
+  processes; this change does not pin every virtual app in the background.
+  Use `am start` to bring a target app up before a long UI flow.
+
+## Choosing a target app
+
+Every virtual app process writes a record to
+`vshizuku-debug/agents/<pid>.agent`:
+
+```
+<package> <pid> <abstract-socket-name> <active-0|1> <updatedAtMillis>
+```
+
+The bridge selects the most recently updated active record when no target is
+specified, and otherwise the most recently updated record of the requested
+package. A failed abstract-socket connect removes that record and tries the
+next candidate.
+
+The debug commands accept an explicit target:
+
+```
+input --target com.example.target tap 540 1200
+input tap 540 1200 --target com.example.target
+screencap --target com.example.target /sdcard/Downloads/shot.png
+uiautomator dump --target com.example.target /sdcard/Downloads/ui.xml
+```
+
+`input`, `screencap` and `uiautomator dump` are still permission-gated by the
+requesting package's VirtualShizuku grant. Without `--target` the commands
+keep the previous foreground-selection behavior.
+
+For reliable UI interaction the target app should have a live debug agent and
+be in a state where its view hierarchy is attached; bringing it to the
+foreground with `am start` before reading the UI tree or injecting coordinates
+is the safest cross-app sequence. View-level injection is local to the
+target's virtual process and does not use host input permissions.

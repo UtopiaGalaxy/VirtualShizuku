@@ -9,26 +9,29 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
-import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
 import dev.injectadb.api.VirtualDiagnostics;
+import dev.injectadb.virtualshizuku.agent.AgentCapabilities;
+import dev.injectadb.virtualshizuku.debug.DebugAgentRegistry;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 
 /**
- * :vshizuku-side bridge to the foreground virtual app's injected debug agent.
- * It reads the agent's foreground registration file and speaks the small
- * length-prefixed protocol implemented in VirtualDebugAgent.
+ * :vshizuku-side bridge to injected debug agents.
+ *
+ * <p>Every virtual app process registers itself in
+ * {@code vshizuku-debug/agents/<pid>.agent}. A command without a target
+ * prefers the most recently resumed agent; {@code --target <package>}
+ * selects an agent belonging to that package even when a different app is
+ * currently in the foreground. A socket connect failure removes the stale
+ * record and retries the next candidate, so dead processes do not keep
+ * blocking automation.</p>
  */
 public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBridge {
     private static final String DIR_NAME = "vshizuku-debug";
-    private static final String FOREGROUND_FILE = "foreground";
-
-    private static final class Agent {
-        final String packageName;
-        final int pid;
-        final String socketName;
-        Agent(String p, int pid, String s) { packageName = p; this.pid = pid; socketName = s; }
-    }
+    private static final String AGENTS_DIR = "agents";
+    private static final String AGENT_SUFFIX = ".agent";
 
     private static final class Size {
         final int w, h;
@@ -38,79 +41,110 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
     private volatile Size cachedSize;
     private volatile long cachedSizeAt;
 
-    private static Agent currentAgent() {
+    private static File agentsDir() {
+        return new File(new File(BEnvironment.getSystemDir(), DIR_NAME), AGENTS_DIR);
+    }
+
+    private static List<DebugAgentRegistry.Entry> scanEntries() {
+        List<DebugAgentRegistry.Entry> entries = new ArrayList<>();
+        File dir = agentsDir();
+        File[] files = dir.listFiles();
+        if (files == null) return entries;
+        for (File file : files) {
+            if (!file.isFile() || !file.getName().endsWith(AGENT_SUFFIX)) continue;
+            try {
+                byte[] buf = new byte[512];
+                int n;
+                try (FileInputStream in = new FileInputStream(file)) {
+                    n = in.read(buf);
+                }
+                if (n <= 0) {
+                    file.delete();
+                    continue;
+                }
+                String line = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+                DebugAgentRegistry.Entry entry = DebugAgentRegistry.parse(line);
+                if (entry == null) {
+                    VirtualDiagnostics.log("bridge parse failed file=" + file.getName()
+                            + " content=" + line);
+                    file.delete();
+                    continue;
+                }
+                entries.add(entry);
+            } catch (Throwable t) {
+                VirtualDiagnostics.log("bridge scan failed file=" + file.getName()
+                        + " error=" + t);
+            }
+        }
+        VirtualDiagnostics.log("bridge scanned agents count=" + entries.size()
+                + " dir=" + dir.getAbsolutePath());
+        return entries;
+    }
+
+    private static void removeEntry(DebugAgentRegistry.Entry entry) {
         try {
-            File base = new File(BEnvironment.getSystemDir(), DIR_NAME);
-            File file = new File(base, FOREGROUND_FILE);
-            VirtualDiagnostics.log("bridge currentAgent systemDir="
-                    + BEnvironment.getSystemDir()
-                    + " dir=" + base.getAbsolutePath()
-                    + " path=" + file.getAbsolutePath()
-                    + " isFile=" + file.isFile()
-                    + " length=" + file.length());
-            if (!file.isFile()) return null;
-            FileInputStream in = new FileInputStream(file);
-            byte[] buf = new byte[512];
-            int n = in.read(buf);
-            in.close();
-            if (n <= 0) {
-                VirtualDiagnostics.log("bridge foreground empty length=" + file.length());
-                return null;
+            File file = new File(agentsDir(), entry.pid + AGENT_SUFFIX);
+            if (file.exists() && !file.delete()) {
+                VirtualDiagnostics.log("bridge stale agent delete failed pid=" + entry.pid);
             }
-            String line = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
-            VirtualDiagnostics.log("bridge foreground content=" + line);
-            String[] parts = line.split("\\s+");
-            if (parts.length < 3) {
-                VirtualDiagnostics.log("bridge foreground parse failed parts=" + line);
-                return null;
-            }
-            int pid = Integer.parseInt(parts[1]);
-            // /proc/<pid> is hidden for non-dumpable release processes even
-            // within the same app uid, so it is not a usable liveness test.
-            // Socket connect below is the authoritative check.
-            boolean procExists = new File("/proc/" + pid).exists();
-            VirtualDiagnostics.log("bridge agent pkg=" + parts[0] + " pid=" + pid
-                    + " procVisible=" + procExists + " socket=" + parts[2]);
-            if (pid <= 0) return null;
-            return new Agent(parts[0], pid, parts[2]);
         } catch (Throwable t) {
-            VirtualDiagnostics.log("bridge currentAgent failed error=" + t);
-            return null;
+            VirtualDiagnostics.log("bridge stale agent delete error pid=" + entry.pid
+                    + " error=" + t);
         }
     }
 
-    private byte[] send(String command) {
-        Agent agent = currentAgent();
-        if (agent == null) {
-            VirtualDiagnostics.log("bridge send no agent cmd=" + command);
-            return null;
-        }
-        VirtualDiagnostics.log("bridge send cmdsize=" + command.length()
-                + " prefix=" + command.substring(0, Math.min(24, command.length()))
-                + " pkg=" + agent.packageName + " pid=" + agent.pid
-                + " socket=" + agent.socketName);
-        try (LocalSocket socket = new LocalSocket()) {
-            socket.connect(new LocalSocketAddress(agent.socketName,
-                    LocalSocketAddress.Namespace.ABSTRACT));
-            VirtualDiagnostics.log("bridge connected socket=" + agent.socketName);
-            socket.setSoTimeout(3000);
-            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            DataInputStream in = new DataInputStream(socket.getInputStream());
-            out.writeUTF(command);
-            out.flush();
-            boolean ok = in.readBoolean();
-            int length = in.readInt();
-            if (!ok || length < 0 || length > 16 * 1024 * 1024) return null;
-            byte[] data = new byte[length];
-            in.readFully(data);
-            VirtualDiagnostics.log("bridge response ok=" + ok + " length=" + length
-                    + " cmd=" + command.substring(0, Math.min(24, command.length())));
-            return data;
-        } catch (Throwable t) {
-            VirtualDiagnostics.log("bridge send failed socket=" + agent.socketName
-                    + " cmdPrefix=" + command.substring(0, Math.min(24, command.length()))
-                    + " error=" + t);
-            return null;
+    private byte[] send(String command, String targetPackage) {
+        List<DebugAgentRegistry.Entry> entries = scanEntries();
+        while (true) {
+            DebugAgentRegistry.Entry agent =
+                    DebugAgentRegistry.select(entries, targetPackage);
+            if (agent == null) {
+                VirtualDiagnostics.log("bridge send no agent cmd=" + command
+                        + " target=" + targetPackage + " candidates=" + entries.size());
+                return null;
+            }
+            VirtualDiagnostics.log("bridge send cmdsize=" + command.length()
+                    + " prefix=" + command.substring(0, Math.min(24, command.length()))
+                    + " pkg=" + agent.packageName + " pid=" + agent.pid
+                    + " socket=" + agent.socketName
+                    + " target=" + targetPackage);
+            LocalSocket socket = new LocalSocket();
+            try {
+                socket.connect(new LocalSocketAddress(agent.socketName,
+                        LocalSocketAddress.Namespace.ABSTRACT));
+            } catch (Throwable t) {
+                VirtualDiagnostics.log("bridge connect failed pkg=" + agent.packageName
+                        + " pid=" + agent.pid + " socket=" + agent.socketName
+                        + " error=" + t);
+                try { socket.close(); } catch (Throwable ignored) {}
+                removeEntry(agent);
+                entries.remove(agent);
+                continue;
+            }
+            try (LocalSocket connected = socket) {
+                VirtualDiagnostics.log("bridge connected socket=" + agent.socketName
+                        + " pkg=" + agent.packageName + " pid=" + agent.pid);
+                connected.setSoTimeout(3000);
+                DataOutputStream out = new DataOutputStream(connected.getOutputStream());
+                DataInputStream in = new DataInputStream(connected.getInputStream());
+                out.writeUTF(command);
+                out.flush();
+                boolean ok = in.readBoolean();
+                int length = in.readInt();
+                if (!ok || length < 0 || length > 16 * 1024 * 1024) return null;
+                byte[] data = new byte[length];
+                in.readFully(data);
+                VirtualDiagnostics.log("bridge response ok=" + ok + " length=" + length
+                        + " pkg=" + agent.packageName
+                        + " cmd=" + command.substring(0, Math.min(24, command.length())));
+                return data;
+            } catch (Throwable t) {
+                VirtualDiagnostics.log("bridge send failed socket=" + agent.socketName
+                        + " pkg=" + agent.packageName
+                        + " cmdPrefix=" + command.substring(0, Math.min(24, command.length()))
+                        + " error=" + t);
+                return null;
+            }
         }
     }
 
@@ -118,7 +152,7 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
         long now = android.os.SystemClock.elapsedRealtime();
         Size cached = cachedSize;
         if (cached != null && now - cachedSizeAt < 5000) return cached;
-        byte[] data = send("SIZE");
+        byte[] data = send("SIZE", null);
         if (data == null) return null;
         String[] parts = new String(data, StandardCharsets.UTF_8).trim().split("\\s+");
         if (parts.length < 2) return null;
@@ -146,34 +180,66 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
 
     @Override
     public boolean injectTap(int x, int y) {
-        return send("TAP " + x + " " + y) != null;
+        return injectTap(null, x, y);
+    }
+
+    @Override
+    public boolean injectTap(String targetPackage, int x, int y) {
+        return send("TAP " + x + " " + y, targetPackage) != null;
     }
 
     @Override
     public boolean injectSwipe(int x1, int y1, int x2, int y2, int durationMs) {
-        return send("SWIPE " + x1 + " " + y1 + " " + x2 + " " + y2 + " " + durationMs) != null;
+        return injectSwipe(null, x1, y1, x2, y2, durationMs);
+    }
+
+    @Override
+    public boolean injectSwipe(String targetPackage,
+                               int x1, int y1, int x2, int y2, int durationMs) {
+        return send("SWIPE " + x1 + " " + y1 + " " + x2 + " " + y2 + " " + durationMs,
+                targetPackage) != null;
     }
 
     @Override
     public boolean injectKey(int keyCode) {
-        return send("KEY " + keyCode) != null;
+        return injectKey(null, keyCode);
+    }
+
+    @Override
+    public boolean injectKey(String targetPackage, int keyCode) {
+        return send("KEY " + keyCode, targetPackage) != null;
     }
 
     @Override
     public boolean injectText(String text) {
+        return injectText(null, text);
+    }
+
+    @Override
+    public boolean injectText(String targetPackage, String text) {
         String encoded = Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8),
                 Base64.NO_WRAP);
-        return send("TEXT " + encoded) != null;
+        return send("TEXT " + encoded, targetPackage) != null;
     }
 
     @Override
     public byte[] screenshot() {
-        return send("SCREEN");
+        return screenshot(null);
+    }
+
+    @Override
+    public byte[] screenshot(String targetPackage) {
+        return send("SCREEN", targetPackage);
     }
 
     @Override
     public String uiTree() {
-        byte[] data = send("UI");
+        return uiTree(null);
+    }
+
+    @Override
+    public String uiTree(String targetPackage) {
+        byte[] data = send("UI", targetPackage);
         return data != null ? new String(data, StandardCharsets.UTF_8) : null;
     }
 }

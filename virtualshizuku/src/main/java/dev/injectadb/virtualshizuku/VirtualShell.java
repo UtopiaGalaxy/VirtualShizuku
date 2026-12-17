@@ -32,14 +32,30 @@ public final class VirtualShell {
         default ShellCommandHandler.ShellResult input(String requestingPackage, String[] args) {
             return input(args);
         }
+        default ShellCommandHandler.ShellResult input(String requestingPackage,
+                                                      String targetPackage, String[] args) {
+            return input(requestingPackage, args);
+        }
         default ShellCommandHandler.ShellResult screencap(String requestingPackage, String[] args) {
             return screencap(args);
+        }
+        default ShellCommandHandler.ShellResult screencap(String requestingPackage,
+                                                         String targetPackage, String[] args) {
+            return screencap(requestingPackage, args);
         }
         default ShellCommandHandler.ShellResult uiDump(String requestingPackage, String[] args) {
             return uiDump(args);
         }
+        default ShellCommandHandler.ShellResult uiDump(String requestingPackage,
+                                                      String targetPackage, String[] args) {
+            return uiDump(requestingPackage, args);
+        }
         /** Raw PNG bytes for the current foreground window, or null. */
         default byte[] captureScreenshot(String requestingPackage) { return null; }
+        /** Raw PNG bytes for a target virtual app (or the foreground one), or null. */
+        default byte[] captureScreenshot(String requestingPackage, String targetPackage) {
+            return captureScreenshot(requestingPackage);
+        }
     }
 
     private final VirtualContainer container;

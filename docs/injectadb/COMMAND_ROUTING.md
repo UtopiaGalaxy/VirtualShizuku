@@ -82,6 +82,10 @@ The schema-routed families currently are: `pm`, `am`, `settings`, `appops`,
 and the virtual Android service namespaces (`window`, `display`, `user`,
 `connectivity`, `notification`, `power`, `bluetooth_manager`).
 
+`input`, `screencap` and `uiautomator dump` additionally accept
+`--target <package>` to address a live virtual app debug agent by package
+rather than the most recently resumed one; see `CROSS_APP_AUTOMATION.md`.
+
 `cmd` stays a dynamic service dispatcher because its service namespace is
 runtime-selectable; it is registered through `CommandSchema` with root
 pass-through, then each selected service reuses the schema-routed handler

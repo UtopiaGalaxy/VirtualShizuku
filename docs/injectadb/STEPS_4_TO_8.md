@@ -52,6 +52,12 @@ build environment and a device.
   `input`, `screencap` and `uiautomator dump` operate on the foreground virtual
   app instead of real system binaries. `screencap` and `uiautomator dump`
   also write files through `VirtualContainer.resolveShellPath`.
+- Each virtual app process now registers itself under
+  `vshizuku-debug/agents/<pid>.agent`; `input`, `screencap` and
+  `uiautomator dump` accept `--target <package>` and route to that
+  package's live agent (falling back to the most recently resumed agent when
+  no target is given). Stale records are dropped after a failed socket
+  connect. See `CROSS_APP_AUTOMATION.md`.
 - Foreground package is tracked by the agent registration feed and used by
   `topPackage()` / `dumpsys activity` and debug target selection.
 - `android.util.Log.println_native` is hooked at the JNI layer; virtual app
@@ -65,3 +71,15 @@ build environment and a device.
   `cmd notification/jobscheduler/deviceidle/shortcut/statusbar/wifi/connectivity`).
   Implemented commands run against container state; unsupported or privacy-
   sensitive ones return an explicit error instead of invoking host binaries.
+
+## Background operation
+
+- The host app enables the Bcore daemon by default (`mDaemonEnable = true`)
+  and the `DaemonService` keeps its own foreground notification.
+- `VirtualShizukuProcessService` (`:vshizuku`) is a `START_STICKY` foreground
+  service with a low-importance notification and is started from the host
+  main process, so the shell/UserService host can stay alive while no client
+  is bound.
+- A `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` receiver restarts `:vshizuku`
+  after reboot or an app update; the host main process startup starts
+  `:black`. OEM battery/autostart whitelisting is still recommended.

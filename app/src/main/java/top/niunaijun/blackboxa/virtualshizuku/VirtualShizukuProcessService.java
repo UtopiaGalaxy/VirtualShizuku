@@ -1,6 +1,9 @@
 package top.niunaijun.blackboxa.virtualshizuku;
 
 import android.app.Service;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -51,6 +54,9 @@ import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
 public class VirtualShizukuProcessService extends Service {
     private static final String TAG = "VirtualShizukuProc";
     public static final String SOCKET_NAME = "virtualshizuku-shell";
+    private static final String CHANNEL_ID = "virtualshizuku_service";
+    private static final String CHANNEL_NAME = "VirtualShizuku Service";
+    private static final int NOTIFICATION_ID = 0x5653;
     public static final int TX_START_USER_SERVICE = 1;
     public static final int TX_DESTROY_USER_SERVICE = 2;
     /** Reserved Shizuku UserService transaction code (AIDL id 16777114 + 1). */
@@ -114,8 +120,65 @@ public class VirtualShizukuProcessService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return binder; }
 
+    /** Start (or re-start) the dedicated foreground service from a host context. */
+    public static void start(Context context) {
+        try {
+            Intent intent = new Intent(context, VirtualShizukuProcessService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "start foreground service failed: " + t.getMessage());
+        }
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        // The service is sticky so a killed :vshizuku process is restarted
+        // without waiting for the next client bind.
+        return START_STICKY;
+    }
+
+    private void startForegroundNotification() {
+        try {
+            NotificationManager manager =
+                    (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (manager != null) {
+                    NotificationChannel channel = new NotificationChannel(
+                            CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
+                    channel.setDescription(
+                            "Keeps cross-app automation and VirtualShizuku commands available");
+                    channel.setShowBadge(false);
+                    channel.setSound(null, null);
+                    channel.enableVibration(false);
+                    manager.createNotificationChannel(channel);
+                }
+                Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
+                builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle("VirtualShizuku")
+                        .setContentText("Cross-app automation service is running")
+                        .setOngoing(true)
+                        .setAutoCancel(false);
+                startForeground(NOTIFICATION_ID, builder.build());
+            } else {
+                Notification.Builder builder = new Notification.Builder(this);
+                builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle("VirtualShizuku")
+                        .setContentText("Cross-app automation service is running")
+                        .setOngoing(true)
+                        .setAutoCancel(false);
+                startForeground(NOTIFICATION_ID, builder.build());
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "startForeground failed: " + t.getMessage());
+        }
+    }
+
     @Override public void onCreate() {
         super.onCreate();
+        startForegroundNotification();
         VirtualDiagnostics.setSink(message ->
                 Log.i("VShizukuDiag", "proc host " + message));
         VirtualDiagnostics.log("onCreate pkg=" + getPackageName()

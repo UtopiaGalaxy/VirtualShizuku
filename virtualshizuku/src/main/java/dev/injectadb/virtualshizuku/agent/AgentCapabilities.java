@@ -25,10 +25,26 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
         boolean injectSwipe(int x1, int y1, int x2, int y2, int durationMs);
         boolean injectKey(int keyCode);
         boolean injectText(String text);
+        /** Target-aware variants: null target means the foreground app. */
+        default boolean injectTap(String targetPackage, int x, int y) {
+            return injectTap(x, y);
+        }
+        default boolean injectSwipe(String targetPackage,
+                                    int x1, int y1, int x2, int y2, int durationMs) {
+            return injectSwipe(x1, y1, x2, y2, durationMs);
+        }
+        default boolean injectKey(String targetPackage, int keyCode) {
+            return injectKey(keyCode);
+        }
+        default boolean injectText(String targetPackage, String text) {
+            return injectText(text);
+        }
         /** PNG bytes, or null. */
         byte[] screenshot();
+        default byte[] screenshot(String targetPackage) { return screenshot(); }
         /** UI hierarchy XML, or null. */
         String uiTree();
+        default String uiTree(String targetPackage) { return uiTree(); }
         int displayWidth();
         int displayHeight();
     }
@@ -75,30 +91,57 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
     @Override
     public ShellCommandHandler.ShellResult input(String requestingPackage, String[] args) {
         setCurrentPackage(requestingPackage);
-        return input(args);
+        return inputForTarget(null, args);
+    }
+
+    @Override
+    public ShellCommandHandler.ShellResult input(String requestingPackage,
+                                                 String targetPackage, String[] args) {
+        setCurrentPackage(requestingPackage);
+        return inputForTarget(targetPackage, args);
     }
 
     @Override
     public ShellCommandHandler.ShellResult screencap(String requestingPackage, String[] args) {
         setCurrentPackage(requestingPackage);
-        return screencap(args);
+        return screencapForTarget(null, args);
+    }
+
+    @Override
+    public ShellCommandHandler.ShellResult screencap(String requestingPackage,
+                                                     String targetPackage, String[] args) {
+        setCurrentPackage(requestingPackage);
+        return screencapForTarget(targetPackage, args);
     }
 
     @Override
     public ShellCommandHandler.ShellResult uiDump(String requestingPackage, String[] args) {
         setCurrentPackage(requestingPackage);
-        return uiDump(args);
+        return uiDumpForTarget(null, args);
+    }
+
+    @Override
+    public ShellCommandHandler.ShellResult uiDump(String requestingPackage,
+                                                  String targetPackage, String[] args) {
+        setCurrentPackage(requestingPackage);
+        return uiDumpForTarget(targetPackage, args);
     }
 
     @Override
     public byte[] captureScreenshot(String requestingPackage) {
+        return captureScreenshot(requestingPackage, null);
+    }
+
+    @Override
+    public byte[] captureScreenshot(String requestingPackage, String targetPackage) {
         setCurrentPackage(requestingPackage);
         if (!allowed(Capability.SCREENSHOT, "screencap")) {
             return null;
         }
-        byte[] png = bridge.screenshot();
+        byte[] png = bridge.screenshot(targetPackage);
         if (png == null) {
-            VirtualDiagnostics.log("agent captureScreenshot null package=" + currentPackage);
+            VirtualDiagnostics.log("agent captureScreenshot null package=" + currentPackage
+                    + " target=" + targetPackage);
         }
         if (png != null && redactor != null) {
             png = redactor.redactScreenshot(currentPackage, png);
@@ -108,8 +151,15 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
 
     @Override
     public ShellCommandHandler.ShellResult input(String[] args) {
+        return inputForTarget(null, args);
+    }
+
+    private ShellCommandHandler.ShellResult inputForTarget(String targetPackage,
+                                                           String[] args) {
         if (args.length == 0) return ShellCommandHandler.ShellResult.error("input: no subcommand\n");
-        if (!allowed(Capability.INPUT_INJECTION, "input " + dev.injectadb.api.Compat.join(" ", args))) {
+        if (!allowed(Capability.INPUT_INJECTION, "input "
+                + dev.injectadb.api.Compat.join(" ", args)
+                + (targetPackage != null ? " target=" + targetPackage : ""))) {
             return ShellCommandHandler.ShellResult.error("Permission denied: input\n");
         }
         try {
@@ -117,7 +167,7 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
                 case "tap": {
                     int x = Integer.parseInt(args[1]), y = Integer.parseInt(args[2]);
                     if (!inBounds(x, y)) return ShellCommandHandler.ShellResult.error("input tap: out of bounds\n");
-                    return bridge.injectTap(x, y) ? ok() : err("tap failed");
+                    return bridge.injectTap(targetPackage, x, y) ? ok() : err("tap failed", targetPackage);
                 }
                 case "swipe": {
                     int x1 = Integer.parseInt(args[1]), y1 = Integer.parseInt(args[2]);
@@ -125,16 +175,19 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
                     int dur = args.length > 5 ? Integer.parseInt(args[5]) : 300;
                     if (!inBounds(x1, y1) || !inBounds(x2, y2))
                         return ShellCommandHandler.ShellResult.error("input swipe: out of bounds\n");
-                    return bridge.injectSwipe(x1, y1, x2, y2, dur) ? ok() : err("swipe failed");
+                    return bridge.injectSwipe(targetPackage, x1, y1, x2, y2, dur) ? ok()
+                            : err("swipe failed", targetPackage);
                 }
                 case "keyevent": {
                     int code = parseKeyCode(args[1]);
-                    return bridge.injectKey(code) ? ok() : err("keyevent failed");
+                    return bridge.injectKey(targetPackage, code) ? ok()
+                            : err("keyevent failed", targetPackage);
                 }
                 case "text": {
                     String text = dev.injectadb.api.Compat.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length))
                             .replace("%s", " ");
-                    return bridge.injectText(text) ? ok() : err("text failed");
+                    return bridge.injectText(targetPackage, text) ? ok()
+                            : err("text failed", targetPackage);
                 }
                 default:
                     return new ShellCommandHandler.ShellResult(127, "",
@@ -147,13 +200,19 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
 
     @Override
     public ShellCommandHandler.ShellResult screencap(String[] args) {
+        return screencapForTarget(null, args);
+    }
+
+    private ShellCommandHandler.ShellResult screencapForTarget(String targetPackage,
+                                                               String[] args) {
         if (!allowed(Capability.SCREENSHOT, "screencap")) {
             return ShellCommandHandler.ShellResult.error("Permission denied: screencap\n");
         }
-        byte[] png = bridge.screenshot();
+        byte[] png = bridge.screenshot(targetPackage);
         if (png == null) {
-            VirtualDiagnostics.log("agent screenshot null package=" + currentPackage);
-            return err("screencap failed");
+            VirtualDiagnostics.log("agent screenshot null package=" + currentPackage
+                    + " target=" + targetPackage);
+            return err("screencap failed", targetPackage);
         }
         if (redactor != null) png = redactor.redactScreenshot(currentPackage, png);
         // Path form (screencap /sdcard/x.png) is written by the integration
@@ -163,13 +222,19 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
 
     @Override
     public ShellCommandHandler.ShellResult uiDump(String[] args) {
+        return uiDumpForTarget(null, args);
+    }
+
+    private ShellCommandHandler.ShellResult uiDumpForTarget(String targetPackage,
+                                                            String[] args) {
         if (!allowed(Capability.UI_TREE, "uiautomator dump")) {
             return ShellCommandHandler.ShellResult.error("Permission denied: uiautomator\n");
         }
-        String xml = bridge.uiTree();
+        String xml = bridge.uiTree(targetPackage);
         if (xml == null) {
-            VirtualDiagnostics.log("agent uiTree null package=" + currentPackage);
-            return err("uiautomator dump failed");
+            VirtualDiagnostics.log("agent uiTree null package=" + currentPackage
+                    + " target=" + targetPackage);
+            return err("uiautomator dump failed", targetPackage);
         }
         if (redactor != null) xml = redactor.redactUiTree(currentPackage, xml);
         return ShellCommandHandler.ShellResult.ok(xml + "\n");
@@ -195,5 +260,9 @@ public final class AgentCapabilities implements VirtualShell.DeviceSink {
     }
     private static ShellCommandHandler.ShellResult err(String m) {
         return ShellCommandHandler.ShellResult.error(m + "\n");
+    }
+    private static ShellCommandHandler.ShellResult err(String m, String targetPackage) {
+        return ShellCommandHandler.ShellResult.error(m
+                + (targetPackage != null ? " (target " + targetPackage + ")" : "") + "\n");
     }
 }

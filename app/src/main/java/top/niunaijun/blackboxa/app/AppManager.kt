@@ -58,6 +58,14 @@ object AppManager {
     fun doOnCreate(context: Context) {
         try {
             mBlackBoxLoader.doOnCreate(context)
+            val blackBox = top.niunaijun.blackbox.BlackBoxCore.get()
+            if (blackBox.isMainProcess() || blackBox.isServerProcess()) {
+                try {
+                    top.niunaijun.blackboxa.virtualshizuku.VirtualShizukuProcessService.start(context)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error starting VirtualShizuku foreground service: ${e.message}")
+                }
+            }
             initThirdService(context)
         } catch (e: Exception) {
             Log.e(TAG, "Error in doOnCreate: ${e.message}")

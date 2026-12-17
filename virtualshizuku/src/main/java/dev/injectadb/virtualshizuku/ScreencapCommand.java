@@ -14,15 +14,16 @@ public final class ScreencapCommand extends SchemaCommand {
                                               VirtualFileService files) {
         CommandSchema.Builder root = CommandSchema.builder("screencap")
                 .capability(Capability.SCREENSHOT)
-                .value("-d", "--display")
+                .value("-d", "--display", "--target")
                 .flag("-p", "-h", "--help")
                 .handle((ctx, args) -> {
                     if (device == null) {
                         return new ShellCommandHandler.ShellResult(127, "",
                                 "Unsupported in VirtualShizuku yet: screencap\n");
                     }
-                    byte[] png = device.captureScreenshot(ctx.pkg);
-                    if (png == null) return device.screencap(ctx.pkg, ctx.args);
+                    String target = args.value("--target");
+                    byte[] png = device.captureScreenshot(ctx.pkg, target);
+                    if (png == null) return device.screencap(ctx.pkg, target, ctx.args);
                     String path = args.positional(0);
                     if (path != null && !path.equals("-")) {
                         String real = files.resolveShellPath(ctx.pkg, path);
