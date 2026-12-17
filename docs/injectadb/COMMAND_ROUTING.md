@@ -26,10 +26,18 @@ external command is delivered to the `:vshizuku` service, parsed, and routed.
      `--`, and options before or after positionals;
    - capability is derived per handler (and per subcommand where applicable)
      before the policy check.
+   - `CommandSchema` + `SchemaCommand` describe the command -> subcommand tree
+     -> option schema -> handler path. Options declared on the root apply to
+     every descendant; a subcommand option applies only to that node and its
+     children. Unknown options and unknown subcommands are rejected before
+     the handler runs.
 
 4. **Shared virtual state** (`VirtualDeviceState.java`)
    - properties, settings, device_config, display size/density, battery,
      lockscreen, connectivity toggles and features live in one object;
+   - settings are per-user: user 0 keeps the legacy `namespace/key` layout,
+     other users use `@user/namespace/key`; `settings --user` and
+     `ParsedArgs.userId()` expose the isolation;
    - `VirtualShell` reloads a file snapshot at command start and persists each
      mutation under a file lock when constructed with
      `blackbox/system/vshizuku-device-state.properties`, so the `:vshizuku`
@@ -41,8 +49,12 @@ external command is delivered to the `:vshizuku` service, parsed, and routed.
 5. **Shared virtual services** (`service/VirtualSystemServices.java`)
    - `VirtualPackageService`, `VirtualActivityService`,
      `VirtualSettingsService`, `VirtualAppOpsService`,
-     `VirtualDisplayService` and `VirtualPowerService` are created once per
-     shell and shared by all command handlers;
+     `VirtualDisplayService`, `VirtualPowerService`, `VirtualDeviceService`
+     and `VirtualFileService` are created once per shell and shared by all
+     command handlers;
+   - `VirtualFileCommands` resolves paths only through `VirtualFileService`,
+     which enforces the container resolver and file-access policy;
+   - `DumpWriter` centralizes dumpsys line/heading/property formatting.
    - future `RemoteTransactRouter` handlers should use the same instances
      rather than talking to `VirtualContainer` directly.
 
@@ -63,11 +75,19 @@ dedicated process builds the shim list from
 `VirtualShell.supportedCommands()`, with file utilities and the explicit
 `screenrecord` rejection kept as legacy shims).
 
+The schema-routed families currently are: `pm`, `am`, `settings`, `appops`,
+`content`, `device_config`, `locksettings`, `ime`, `logcat`, `dpm`,
+`screencap`, `uiautomator`. `dumpsys`, `cmd`, the system aliases
+(`id`/`wm`/`getprop`/`svc`), `input` and file-utility commands still use
+their existing `VirtualCommand` paths or direct dispatch and are the
+remaining migration targets.
+
 ## Adding coverage
 
-- Add a `VirtualCommand` for the command family, register it in
-  `VirtualShell.registerCommands()`, and declare its value-taking options in
-  an `OptionParser`. Do not add option-specific branches to the shell.
+- Prefer a `SchemaCommand`: declare subcommand nodes and their value/flag
+  options on `CommandSchema.Builder`, then register the handler. Only fall
+  back to a raw `VirtualCommand` for genuinely dynamic command names such as
+  `cmd <service>`.
 - Add a service method or container contract when the operation needs host
   state; container operations that are not implemented still return an
   explicit error instead of faking success.

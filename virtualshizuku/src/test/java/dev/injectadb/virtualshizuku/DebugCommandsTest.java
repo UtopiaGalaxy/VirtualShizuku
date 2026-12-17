@@ -206,6 +206,35 @@ public final class DebugCommandsTest {
                         .contains("Override size: 600x900")
                         && shellA.execute("x", "svc wifi disable").exitCode == 0
                         && shellB.execute("x", "dumpsys wifi").stdout.contains("disabled"));
+        check("settings per-user isolation",
+                shell.execute("x", "settings --user 10 put global user_key ten").exitCode == 0
+                        && shell.execute("x", "settings --user 10 get global user_key")
+                        .stdout.trim().equals("ten")
+                        && shell.execute("x", "settings get global user_key").stdout.trim()
+                        .equals("null")
+                        && shell.execute("x", "settings --user 10 list global").stdout
+                        .contains("user_key=ten")
+                        && shell.execute("x", "settings --user 10 delete global user_key")
+                        .exitCode == 0
+                        && shell.execute("x", "settings --user 10 get global user_key")
+                        .stdout.trim().equals("null"));
+        check("device service toggles",
+                shell.execute("x", "svc bluetooth enable").exitCode == 0
+                        && shell.execute("x", "dumpsys bluetooth_manager").stdout
+                        .contains("enabled")
+                        && shell.execute("x", "svc bluetooth disable").exitCode == 0);
+        check("schema rejects unknown option",
+                shell.execute("x", "settings --bogus get global x").exitCode != 0
+                        && shell.execute("x", "settings --bogus get global x").stderr
+                        .contains("Unknown option for settings get: --bogus"));
+        check("schema rejects unknown subcommand",
+                shell.execute("x", "settings frobnicate").exitCode == 127
+                        && shell.execute("x", "settings frobnicate").stderr
+                        .contains("Unsupported in VirtualShizuku yet: settings frobnicate"));
+        check("schema scopes subcommand options",
+                shell.execute("x", "pm path -f com.example.a").exitCode != 0
+                        && shell.execute("x", "pm path -f com.example.a").stderr
+                        .contains("Unknown option for pm path: -f"));
 
         VirtualShell.DeviceSink device = new VirtualShell.DeviceSink() {
             public dev.injectadb.api.ShellCommandHandler.ShellResult input(String[] a) {

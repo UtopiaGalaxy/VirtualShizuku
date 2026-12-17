@@ -4,39 +4,41 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.virtualshizuku.service.VirtualSettingsService;
 
-import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** {@code content} query/insert/update/delete against the virtual settings store. */
-public final class ContentCommand implements VirtualCommand {
-    private final VirtualSettingsService settings;
-
+/** {@code content}: schema-routed query/insert/update/delete over virtual settings. */
+public final class ContentCommand extends SchemaCommand {
     public ContentCommand(VirtualSettingsService settings) {
-        this.settings = settings;
+        super(buildSchema(settings));
     }
 
-    @Override public String name() {
-        return "content";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        String sub = context.arg(0);
-        return sub != null && "query".equals(sub)
-                ? Capability.SHELL_COMMANDS : Capability.SETTINGS_WRITE;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualSettingsService settings) {
+        CommandSchema.Builder root = CommandSchema.builder("content")
+                .capability(Capability.SETTINGS_WRITE)
                 .value("--uri", "--where", "--bind", "--user", "--display",
                         "--table", "--projection", "--sort", "--type", "--extra",
                         "--grant-uri-permission", "--mode")
                 .flag("-h", "--help", "--no-write")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("content: no subcommand\n");
-        String sub = pos.get(0);
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("content: no subcommand\n");
+                    return unsupported("content " + first);
+                });
+        for (String sub : new String[]{"query", "insert", "update", "delete",
+                "call", "read", "write"}) {
+            root.node(sub)
+                    .capability("query".equals(sub)
+                            ? Capability.SHELL_COMMANDS : Capability.SETTINGS_WRITE)
+                    .handle((ctx, args) -> executeSub(settings, ctx, args, sub));
+        }
+        return root.build();
+    }
+
+    private static ShellCommandHandler.ShellResult executeSub(VirtualSettingsService settings,
+                                                               CommandContext context,
+                                                               ParsedArgs parsed, String sub) {
         String uri = parsed.value("--uri");
         if (uri == null || !uri.startsWith("content://settings/")) {
             return unsupported("content " + sub + " (only settings URIs)");
@@ -95,9 +97,6 @@ public final class ContentCommand implements VirtualCommand {
             if (name != null) settings.delete(namespace, name);
             else settings.deleteNamespace(namespace);
             return ok("Deleted 1 row\n");
-        }
-        if ("call".equals(sub) || "read".equals(sub) || "write".equals(sub)) {
-            return unsupported("content " + sub);
         }
         return unsupported("content " + sub);
     }

@@ -3,46 +3,33 @@ package dev.injectadb.virtualshizuku;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 
-import java.util.List;
-
-/** {@code locksettings} state queries and safe toggles. */
-public final class LocksettingsCommand implements VirtualCommand {
-    private final VirtualDeviceState state;
-
+/** {@code locksettings}: schema-routed state queries and safe toggles. */
+public final class LocksettingsCommand extends SchemaCommand {
     public LocksettingsCommand(VirtualDeviceState state) {
-        this.state = state;
+        super(buildSchema(state));
     }
 
-    @Override public String name() {
-        return "locksettings";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.SETTINGS_WRITE;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualDeviceState state) {
+        CommandSchema.Builder root = CommandSchema.builder("locksettings")
+                .capability(Capability.SETTINGS_WRITE)
                 .value("--user", "--old", "--new", "--password", "--pattern",
                         "--lock-type", "--trust-agent")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("locksettings: no subcommand\n");
-        String sub = pos.get(0);
-        switch (sub) {
-            case "get-disabled":
-                return ok((state.lockscreenDisabled() ? "true" : "false") + "\n");
-            case "set-disabled":
-                if (pos.size() < 2) return error("locksettings set-disabled: missing value\n");
-                state.setLockscreenDisabled(Boolean.parseBoolean(pos.get(1)));
-                return ok("");
-            case "clear":
-                return ok("");
-            case "verify":
-                return ok("true\n");
-            default:
-                return unsupported("locksettings " + sub);
-        }
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("locksettings: no subcommand\n");
+                    return unsupported("locksettings " + first);
+                });
+        root.node("get-disabled").handle((ctx, args) ->
+                ok((state.lockscreenDisabled() ? "true" : "false") + "\n"));
+        root.node("set-disabled").handle((ctx, args) -> {
+            String value = args.positional(0);
+            if (value == null) return error("locksettings set-disabled: missing value\n");
+            state.setLockscreenDisabled(Boolean.parseBoolean(value));
+            return ok("");
+        });
+        root.node("clear").handle((ctx, args) -> ok(""));
+        root.node("verify").handle((ctx, args) -> ok("true\n"));
+        return root.build();
     }
 
     private static ShellCommandHandler.ShellResult ok(String s) {

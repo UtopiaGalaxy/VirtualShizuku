@@ -4,71 +4,83 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.virtualshizuku.service.VirtualSettingsService;
 
-import java.util.List;
 import java.util.Map;
 
-/** {@code device_config} get/put/delete/list over virtual state. */
-public final class DeviceConfigCommand implements VirtualCommand {
-    private final VirtualSettingsService settings;
-
+/** {@code device_config}: schema-routed get/put/delete/list over virtual state. */
+public final class DeviceConfigCommand extends SchemaCommand {
     public DeviceConfigCommand(VirtualSettingsService settings) {
-        this.settings = settings;
+        super(buildSchema(settings));
     }
 
-    @Override public String name() {
-        return "device_config";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        String sub = context.arg(0);
-        return sub != null && (sub.equals("put") || sub.equals("delete"))
-                ? Capability.SETTINGS_WRITE : Capability.SHELL_COMMANDS;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualSettingsService settings) {
+        CommandSchema.Builder root = CommandSchema.builder("device_config")
+                .capability(Capability.SHELL_COMMANDS)
                 .value("--user", "--namespace")
                 .flag("-h", "--help")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("device_config: no subcommand\n");
-        String sub = pos.get(0);
-        if ("list".equals(sub)) {
-            if (pos.size() < 2) return error("device_config: missing namespace\n");
-            StringBuilder out = new StringBuilder();
-            for (Map.Entry<String, String> entry :
-                    settings.listDeviceConfig(pos.get(1)).entrySet()) {
-                out.append(entry.getKey()).append("=")
-                        .append(entry.getValue()).append("\n");
-            }
-            return ok(out.toString());
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("device_config: no subcommand\n");
+                    return unsupported("device_config " + first);
+                });
+        root.node("list").handle((ctx, args) -> list(settings, args));
+        root.node("get").handle((ctx, args) -> get(settings, args));
+        root.node("put").capability(Capability.SETTINGS_WRITE)
+                .handle((ctx, args) -> put(settings, args));
+        root.node("delete").capability(Capability.SETTINGS_WRITE)
+                .handle((ctx, args) -> delete(settings, args));
+        root.node("clear").handle((ctx, args) -> clear(settings, args));
+        return root.build();
+    }
+
+    private static ShellCommandHandler.ShellResult list(VirtualSettingsService settings,
+                                                        ParsedArgs args) {
+        String namespace = args.positional(0);
+        if (namespace == null) namespace = args.value("--namespace");
+        if (namespace == null) return error("device_config: missing namespace\n");
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<String, String> entry : settings.listDeviceConfig(namespace).entrySet()) {
+            out.append(entry.getKey()).append("=").append(entry.getValue()).append("\n");
         }
-        if (pos.size() < 2) return error("device_config: missing namespace\n");
-        if (pos.size() < 3) {
-            if ("get".equals(sub) || "put".equals(sub) || "delete".equals(sub)) {
-                return error("device_config " + sub + ": missing key\n");
-            }
-            return unsupported("device_config " + sub);
+        return ok(out.toString());
+    }
+
+    private static ShellCommandHandler.ShellResult get(VirtualSettingsService settings,
+                                                       ParsedArgs args) {
+        String namespace = args.positional(0);
+        String key = args.positional(1);
+        if (namespace == null || key == null) return error("device_config get: missing key\n");
+        String fallback = args.positional(2) != null ? args.positional(2) : "null";
+        return ok(settings.getDeviceConfig(namespace, key, fallback) + "\n");
+    }
+
+    private static ShellCommandHandler.ShellResult put(VirtualSettingsService settings,
+                                                       ParsedArgs args) {
+        String namespace = args.positional(0);
+        String key = args.positional(1);
+        String value = args.positional(2);
+        if (namespace == null || key == null || value == null) {
+            return error("device_config put: missing value\n");
         }
-        String namespace = pos.get(1);
-        String key = pos.get(2);
-        switch (sub) {
-            case "get":
-                return ok(settings.getDeviceConfig(namespace, key,
-                        pos.size() > 3 ? pos.get(3) : "null") + "\n");
-            case "put":
-                if (pos.size() < 4) return error("device_config put: missing value\n");
-                settings.putDeviceConfig(namespace, key, pos.get(3));
-                return ok("");
-            case "delete":
-                settings.deleteDeviceConfig(namespace, key);
-                return ok("");
-            case "clear":
-                settings.clearDeviceConfig(namespace);
-                return ok("");
-            default:
-                return unsupported("device_config " + sub);
-        }
+        settings.putDeviceConfig(namespace, key, value);
+        return ok("");
+    }
+
+    private static ShellCommandHandler.ShellResult delete(VirtualSettingsService settings,
+                                                          ParsedArgs args) {
+        String namespace = args.positional(0);
+        String key = args.positional(1);
+        if (namespace == null || key == null) return error("device_config delete: missing key\n");
+        settings.deleteDeviceConfig(namespace, key);
+        return ok("");
+    }
+
+    private static ShellCommandHandler.ShellResult clear(VirtualSettingsService settings,
+                                                         ParsedArgs args) {
+        String namespace = args.positional(0);
+        if (namespace == null) namespace = args.value("--namespace");
+        if (namespace == null) return error("device_config: missing namespace\n");
+        settings.clearDeviceConfig(namespace);
+        return ok("");
     }
 
     private static ShellCommandHandler.ShellResult ok(String s) {

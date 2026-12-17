@@ -2,53 +2,46 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.service.VirtualDeviceService;
 
-import java.util.List;
-
-/** {@code ime} list/enable/disable/set/reset over virtual input-method state. */
-public final class ImeCommand implements VirtualCommand {
-    private final VirtualDeviceState state;
-
-    public ImeCommand(VirtualDeviceState state) {
-        this.state = state;
+/** {@code ime} list/enable/disable/set/reset over virtual property state. */
+public final class ImeCommand extends SchemaCommand {
+    public ImeCommand(VirtualDeviceService device) {
+        super(buildSchema(device));
     }
 
-    @Override public String name() {
-        return "ime";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.SHELL_COMMANDS;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualDeviceService device) {
+        CommandSchema.Builder root = CommandSchema.builder("ime")
+                .capability(Capability.SHELL_COMMANDS)
                 .value("--user", "--display")
                 .flag("-s", "-a", "-h", "--help")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("ime: no subcommand\n");
-        String sub = pos.get(0);
-        switch (sub) {
-            case "list":
-                return ok("");
-            case "enable":
-            case "disable":
-                if (pos.size() < 2) return error("ime " + sub + ": missing id\n");
-                return ok("");
-            case "set":
-                if (pos.size() < 2) return error("ime set: missing id\n");
-                state.setProperty("persist.sys.ime.current", pos.get(1));
-                return ok("");
-            case "reset":
-                state.setProperty("persist.sys.ime.current", "");
-                return ok("");
-            case "help":
-                return ok("ime list|enable|disable|set|reset\n");
-            default:
-                return new ShellCommandHandler.ShellResult(127, "",
-                        "Unsupported in VirtualShizuku yet: ime " + sub + "\n");
-        }
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("ime: no subcommand\n");
+                    return new ShellCommandHandler.ShellResult(127, "",
+                            "Unsupported in VirtualShizuku yet: ime " + first + "\n");
+                });
+        root.node("list").handle((ctx, args) -> ok(""));
+        root.node("enable").handle((ctx, args) -> {
+            if (args.positional(0) == null) return error("ime enable: missing id\n");
+            return ok("");
+        });
+        root.node("disable").handle((ctx, args) -> {
+            if (args.positional(0) == null) return error("ime disable: missing id\n");
+            return ok("");
+        });
+        root.node("set").handle((ctx, args) -> {
+            String id = args.positional(0);
+            if (id == null) return error("ime set: missing id\n");
+            device.setProperty("persist.sys.ime.current", id);
+            return ok("");
+        });
+        root.node("reset").handle((ctx, args) -> {
+            device.setProperty("persist.sys.ime.current", "");
+            return ok("");
+        });
+        root.node("help").handle((ctx, args) -> ok("ime list|enable|disable|set|reset\n"));
+        return root.build();
     }
 
     private static ShellCommandHandler.ShellResult ok(String s) {

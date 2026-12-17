@@ -13,11 +13,9 @@ import java.util.List;
  */
 public final class AndroidServiceCommand implements VirtualCommand {
     private final VirtualSystemServices services;
-    private final VirtualDeviceState state;
 
-    public AndroidServiceCommand(VirtualSystemServices services, VirtualDeviceState state) {
+    public AndroidServiceCommand(VirtualSystemServices services) {
         this.services = services;
-        this.state = state;
     }
 
     @Override public String name() {
@@ -127,15 +125,16 @@ public final class AndroidServiceCommand implements VirtualCommand {
         if ("airplane-mode".equals(sub)) {
             if (pos.size() > 1) {
                 String action = pos.get(1);
-                if ("enable".equals(action)) state.setAirplaneMode(true);
-                else if ("disable".equals(action)) state.setAirplaneMode(false);
+                if ("enable".equals(action)) services.device.setAirplaneMode(true);
+                else if ("disable".equals(action)) services.device.setAirplaneMode(false);
                 else return error("cmd connectivity airplane-mode: expected enable|disable\n");
             }
-            return ok("Airplane mode: " + state.airplaneMode() + "\n");
+            return ok("Airplane mode: " + services.device.airplaneMode() + "\n");
         }
         if ("get-active-network".equals(sub)) {
             return ok("Active default network: "
-                    + (state.airplaneMode() || !state.dataEnabled() ? "none" : "1") + "\n");
+                    + (services.device.airplaneMode() || !services.device.dataEnabled()
+                    ? "none" : "1") + "\n");
         }
         return unsupported("cmd connectivity " + sub);
     }
@@ -170,16 +169,16 @@ public final class AndroidServiceCommand implements VirtualCommand {
     private ShellCommandHandler.ShellResult bluetooth(List<String> pos) {
         String sub = pos.isEmpty() ? "status" : pos.get(0);
         if ("enable".equals(sub)) {
-            state.setBluetoothEnabled(true);
+            services.device.setBluetoothEnabled(true);
             return ok("");
         }
         if ("disable".equals(sub)) {
-            state.setBluetoothEnabled(false);
+            services.device.setBluetoothEnabled(false);
             return ok("");
         }
         if ("status".equals(sub)) {
             return ok("Bluetooth status: "
-                    + (state.bluetoothEnabled() ? "enabled" : "disabled") + "\n");
+                    + (services.device.bluetoothEnabled() ? "enabled" : "disabled") + "\n");
         }
         return unsupported("cmd bluetooth_manager " + sub);
     }

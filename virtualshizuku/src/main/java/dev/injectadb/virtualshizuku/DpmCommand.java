@@ -4,66 +4,66 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualContainer;
 
-import java.util.List;
-
 /** {@code dpm} device/profile owner and active-admin commands. */
-public final class DpmCommand implements VirtualCommand {
-    private final VirtualContainer container;
-
+public final class DpmCommand extends SchemaCommand {
     public DpmCommand(VirtualContainer container) {
-        this.container = container;
+        super(buildSchema(container));
     }
 
-    @Override public String name() {
-        return "dpm";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.SHELL_COMMANDS;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualContainer container) {
+        CommandSchema.Builder root = CommandSchema.builder("dpm")
+                .capability(Capability.SHELL_COMMANDS)
                 .value("--user", "-u", "--name")
                 .flag("-h", "--help")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("Usage: dpm <command>\n");
-        String sub = pos.get(0);
-        switch (sub) {
-            case "set-device-owner":
-            case "set-profile-owner": {
-                if (pos.size() < 2) return error("Error: no component specified\n");
-                String component = pos.get(1);
-                String ownerPkg = componentOwnerPackage(component);
-                if (ownerPkg == null
-                        || !container.listVirtualPackages(context.pkg).contains(ownerPkg)) {
-                    return error("Error: package " + ownerPkg
-                            + " is not installed in container\n");
-                }
-                boolean success = sub.equals("set-device-owner")
-                        ? container.setDeviceOwner(context.pkg, component)
-                        : container.setProfileOwner(context.pkg, component);
-                return success ? ok("Success: " + (sub.equals("set-device-owner")
-                        ? "Device owner set to package " : "Profile owner set to package ")
-                        + ownerPkg + "\nActive admin set to component " + component + "\n")
-                        : error("Error: failed to set owner\n");
-            }
-            case "set-active-admin":
-            case "remove-active-admin": {
-                if (pos.size() < 2) return error("Error: no component specified\n");
-                String component = pos.get(1);
-                boolean success = container.setAdminActive(context.pkg, component,
-                        sub.equals("set-active-admin"));
-                return success ? ok("Success\n") : error("Error: failed to change admin\n");
-            }
-            case "get-device-owner":
-            case "get-profile-owner":
-            case "list-bugreporting-info":
-                return error("Error: " + sub + " is not supported in VirtualShizuku\n");
-            default:
-                return error("Error: dpm " + sub + " is not supported in VirtualShizuku\n");
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("Usage: dpm <command>\n");
+                    return error("Error: dpm " + first
+                            + " is not supported in VirtualShizuku\n");
+                });
+        root.node("set-device-owner").handle((ctx, args) ->
+                setOwner(container, ctx, args, true));
+        root.node("set-profile-owner").handle((ctx, args) ->
+                setOwner(container, ctx, args, false));
+        root.node("set-active-admin").handle((ctx, args) ->
+                setAdmin(container, ctx, args, true));
+        root.node("remove-active-admin").handle((ctx, args) ->
+                setAdmin(container, ctx, args, false));
+        for (String name : new String[]{"get-device-owner", "get-profile-owner",
+                "list-bugreporting-info"}) {
+            root.node(name).handle((ctx, args) ->
+                    error("Error: " + name + " is not supported in VirtualShizuku\n"));
         }
+        return root.build();
+    }
+
+    private static ShellCommandHandler.ShellResult setOwner(VirtualContainer container,
+                                                             CommandContext context,
+                                                             ParsedArgs args, boolean deviceOwner) {
+        String component = args.positional(0);
+        if (component == null) return error("Error: no component specified\n");
+        String ownerPkg = componentOwnerPackage(component);
+        if (ownerPkg == null
+                || !container.listVirtualPackages(context.pkg).contains(ownerPkg)) {
+            return error("Error: package " + ownerPkg
+                    + " is not installed in container\n");
+        }
+        boolean success = deviceOwner
+                ? container.setDeviceOwner(context.pkg, component)
+                : container.setProfileOwner(context.pkg, component);
+        return success ? ok("Success: " + (deviceOwner
+                ? "Device owner set to package " : "Profile owner set to package ")
+                + ownerPkg + "\nActive admin set to component " + component + "\n")
+                : error("Error: failed to set owner\n");
+    }
+
+    private static ShellCommandHandler.ShellResult setAdmin(VirtualContainer container,
+                                                            CommandContext context,
+                                                            ParsedArgs args, boolean active) {
+        String component = args.positional(0);
+        if (component == null) return error("Error: no component specified\n");
+        boolean success = container.setAdminActive(context.pkg, component, active);
+        return success ? ok("Success\n") : error("Error: failed to change admin\n");
     }
 
     private static String componentOwnerPackage(String component) {

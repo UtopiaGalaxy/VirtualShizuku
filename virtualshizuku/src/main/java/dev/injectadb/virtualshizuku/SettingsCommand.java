@@ -4,63 +4,82 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.virtualshizuku.service.VirtualSettingsService;
 
-import java.util.List;
-
-/** {@code settings} with generic option/namespace parsing. */
-public final class SettingsCommand implements VirtualCommand {
-    private final VirtualSettingsService settings;
-
+/** {@code settings} schema: subcommands, --user isolation and get/put/delete/list. */
+public final class SettingsCommand extends SchemaCommand {
     public SettingsCommand(VirtualSettingsService settings) {
-        this.settings = settings;
+        super(buildSchema(settings));
     }
 
-    @Override public String name() {
-        return "settings";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.SETTINGS_WRITE;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualSettingsService settings) {
+        CommandSchema.Builder root = CommandSchema.builder("settings")
                 .value("--user", "--display", "--cmd")
                 .flag("-h", "--help")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("settings: no subcommand\n");
-        String sub = pos.get(0);
-        if ("list".equals(sub)) {
-            if (pos.size() < 2) return error("settings list: missing namespace\n");
-            String namespace = pos.get(1);
-            StringBuilder out = new StringBuilder();
-            for (String key : settings.list(namespace).keySet()) {
-                out.append(key).append("=")
-                        .append(settings.get(namespace, key, "")).append("\n");
-            }
-            return ok(out.toString());
+                .capability(Capability.SETTINGS_WRITE)
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("settings: no subcommand\n");
+                    return unsupported("settings " + first);
+                });
+        root.node("list")
+                .handle((ctx, args) -> list(settings, args));
+        root.node("get").handle((ctx, args) -> get(settings, args));
+        root.node("put").handle((ctx, args) -> put(settings, args));
+        root.node("delete").handle((ctx, args) -> delete(settings, args));
+        root.node("reset").handle((ctx, args) -> delete(settings, args));
+        return root.build();
+    }
+
+    private static ShellCommandHandler.ShellResult list(VirtualSettingsService settings,
+                                                         ParsedArgs args) {
+        String namespace = args.positional(0);
+        if (namespace == null) return error("settings list: missing namespace\n");
+        int userId = args.userId();
+        if (userId < 0) return error("settings: invalid --user value\n");
+        StringBuilder out = new StringBuilder();
+        for (String key : settings.list(userId, namespace).keySet()) {
+            out.append(key).append("=")
+                    .append(settings.get(userId, namespace, key, "")).append("\n");
         }
-        if (pos.size() < 3) {
+        return ok(out.toString());
+    }
+
+    private static ShellCommandHandler.ShellResult get(VirtualSettingsService settings,
+                                                        ParsedArgs args) {
+        String namespace = args.positional(0);
+        String key = args.positional(1);
+        if (namespace == null || key == null) {
             return error("settings: usage get|put|delete|list <namespace> <key> [value]\n");
         }
-        String namespace = pos.get(1);
-        String key = pos.get(2);
-        switch (sub) {
-            case "get":
-                return ok(settings.get(namespace, key, "null") + "\n");
-            case "put":
-                if (pos.size() < 4) return error("settings put: missing value\n");
-                settings.put(namespace, key, pos.get(3));
-                return ok("");
-            case "delete":
-                settings.delete(namespace, key);
-                return ok("");
-            case "reset":
-                settings.delete(namespace, key);
-                return ok("");
-            default:
-                return unsupported("settings " + sub);
+        int userId = args.userId();
+        if (userId < 0) return error("settings: invalid --user value\n");
+        return ok(settings.get(userId, namespace, key, "null") + "\n");
+    }
+
+    private static ShellCommandHandler.ShellResult put(VirtualSettingsService settings,
+                                                        ParsedArgs args) {
+        String namespace = args.positional(0);
+        String key = args.positional(1);
+        String value = args.positional(2);
+        if (namespace == null || key == null || value == null) {
+            return error("settings put: missing value\n");
         }
+        int userId = args.userId();
+        if (userId < 0) return error("settings: invalid --user value\n");
+        settings.put(userId, namespace, key, value);
+        return ok("");
+    }
+
+    private static ShellCommandHandler.ShellResult delete(VirtualSettingsService settings,
+                                                           ParsedArgs args) {
+        String namespace = args.positional(0);
+        String key = args.positional(1);
+        if (namespace == null || key == null) {
+            return error("settings: usage delete <namespace> <key>\n");
+        }
+        int userId = args.userId();
+        if (userId < 0) return error("settings: invalid --user value\n");
+        settings.delete(userId, namespace, key);
+        return ok("");
     }
 
     private static ShellCommandHandler.ShellResult ok(String s) {

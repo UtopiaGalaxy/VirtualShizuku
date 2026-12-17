@@ -70,7 +70,7 @@ public final class VirtualShell {
         this.device = device;
         this.state = state;
         this.services = new VirtualSystemServices(container, state);
-        this.files = new VirtualFileCommands(container);
+        this.files = new VirtualFileCommands(services.files, services.activities);
         registerCommands();
     }
 
@@ -82,13 +82,13 @@ public final class VirtualShell {
         router.register(new SettingsCommand(services.settings));
         router.register(new AppOpsCommand(services.appOps));
         router.register(new DumpsysCommand(services, state));
-        SystemCommand system = new SystemCommand(services, state);
+        SystemCommand system = new SystemCommand(services);
         router.register(system);
         for (String alias : new String[]{"whoami", "pwd", "echo", "wm", "getprop",
                 "setprop", "service", "svc"}) {
             router.alias(alias, "id");
         }
-        AndroidServiceCommand androidServices = new AndroidServiceCommand(services, state);
+        AndroidServiceCommand androidServices = new AndroidServiceCommand(services);
         router.register(androidServices);
         for (String alias : new String[]{"display", "user", "connectivity",
                 "notification", "power", "bluetooth_manager"}) {
@@ -97,12 +97,12 @@ public final class VirtualShell {
         router.register(new ContentCommand(services.settings));
         router.register(new DeviceConfigCommand(services.settings));
         router.register(new LocksettingsCommand(state));
-        router.register(new ImeCommand(state));
+        router.register(new ImeCommand(services.device));
         router.register(new LogcatCommand(container));
         router.register(new DpmCommand(container));
         router.register(new InputCommand(device));
-        router.register(new ScreencapCommand(device, container));
-        router.register(new UiAutomatorCommand(device, container));
+        router.register(new ScreencapCommand(device, services.files));
+        router.register(new UiAutomatorCommand(device, services.files));
         router.register(new CmdCommand(router));
     }
 

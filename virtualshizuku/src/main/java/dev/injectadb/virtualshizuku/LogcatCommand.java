@@ -9,30 +9,25 @@ import java.util.List;
 import java.util.Set;
 
 /** Virtual {@code logcat} over container-local structured logs. */
-public final class LogcatCommand implements VirtualCommand {
-    private final VirtualContainer container;
-
+public final class LogcatCommand extends SchemaCommand {
     public LogcatCommand(VirtualContainer container) {
-        this.container = container;
+        super(buildSchema(container));
     }
 
-    @Override public String name() {
-        return "logcat";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.LOG_READ;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        if (context.arg(0) != null && "--audit".equals(context.arg(0))) {
-            return ShellCommandHandler.ShellResult.ok("");
-        }
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualContainer container) {
+        CommandSchema.Builder root = CommandSchema.builder("logcat")
+                .capability(Capability.LOG_READ)
                 .value("-t", "-T", "-s", "-v", "--pid", "--package", "-e", "-f",
                         "--user", "--tail", "-b")
-                .flag("-d", "-c", "-q", "-D")
-                .parse(context.args);
+                .flag("-d", "-c", "-q", "-D", "--audit")
+                .handle((ctx, args) -> execute(container, ctx, args));
+        return root.build();
+    }
+
+    private static ShellCommandHandler.ShellResult execute(VirtualContainer container,
+                                                           CommandContext context,
+                                                           ParsedArgs parsed) {
+        if (parsed.has("--audit")) return ShellCommandHandler.ShellResult.ok("");
         int tail = parseInt(parsed.value("-t"), 0);
         boolean clear = parsed.has("-c");
         boolean formatUid = false;

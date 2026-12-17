@@ -11,12 +11,14 @@ public final class ParsedArgs {
     private final List<String> positionals;
     private final Map<String, List<String>> values;
     private final java.util.Set<String> flags;
+    private final java.util.Set<String> seenOptions;
 
     ParsedArgs(List<String> positionals, Map<String, List<String>> values,
-               java.util.Set<String> flags) {
+               java.util.Set<String> flags, java.util.Set<String> seenOptions) {
         this.positionals = positionals;
         this.values = values;
         this.flags = flags;
+        this.seenOptions = seenOptions;
     }
 
     public List<String> positionals() {
@@ -62,12 +64,30 @@ public final class ParsedArgs {
         return Collections.unmodifiableMap(values);
     }
 
+    /** Every option token encountered by OptionParser (known or not). */
+    public java.util.Set<String> seenOptions() {
+        return Collections.unmodifiableSet(seenOptions);
+    }
+
+    /** Parses {@code --user <id>} with 0 as the default. Returns -1 if invalid. */
+    public int userId() {
+        String value = value("--user");
+        if (value == null || value.isEmpty()) return 0;
+        try {
+            int id = Integer.parseInt(value);
+            return id >= 0 ? id : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     /** Return a copy with the first {@code count} positionals removed. */
     public ParsedArgs dropPositionals(int count) {
         List<String> rest = new ArrayList<>();
         if (count < positionals.size()) {
             rest.addAll(positionals.subList(count, positionals.size()));
         }
-        return new ParsedArgs(rest, new LinkedHashMap<>(values), flags);
+        return new ParsedArgs(rest, new LinkedHashMap<>(values), flags,
+                new java.util.LinkedHashSet<>(seenOptions));
     }
 }

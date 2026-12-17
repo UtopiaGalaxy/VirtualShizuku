@@ -15,6 +15,8 @@ public final class VirtualSystemServices {
     public final VirtualAppOpsService appOps;
     public final VirtualDisplayService display;
     public final VirtualPowerService power;
+    public final VirtualDeviceService device;
+    public final VirtualFileService files;
 
     public VirtualSystemServices(VirtualContainer container, VirtualDeviceState state) {
         this.packages = new VirtualPackageService(container, state);
@@ -23,5 +25,7 @@ public final class VirtualSystemServices {
         this.appOps = new VirtualAppOpsService(container);
         this.display = new VirtualDisplayService(state);
         this.power = new VirtualPowerService(state);
+        this.device = new VirtualDeviceService(state);
+        this.files = new VirtualFileService(container);
     }
 }

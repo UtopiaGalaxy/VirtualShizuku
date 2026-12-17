@@ -14,26 +14,48 @@ public final class VirtualSettingsService {
     }
 
     public String get(String namespace, String key, String fallback) {
-        return state.getSetting(namespace, key, fallback);
+        return get(0, namespace, key, fallback);
+    }
+
+    public String get(int userId, String namespace, String key, String fallback) {
+        return state.getSetting(userId, namespace, key, fallback);
     }
 
     public void put(String namespace, String key, String value) {
-        state.putSetting(namespace, key, value);
+        put(0, namespace, key, value);
+    }
+
+    public void put(int userId, String namespace, String key, String value) {
+        state.putSetting(userId, namespace, key, value);
     }
 
     public void delete(String namespace, String key) {
-        state.removeSetting(namespace, key);
+        delete(0, namespace, key);
+    }
+
+    public void delete(int userId, String namespace, String key) {
+        state.removeSetting(userId, namespace, key);
     }
 
     public void deleteNamespace(String namespace) {
-        String prefix = namespace + "/";
+        deleteNamespace(0, namespace);
+    }
+
+    public void deleteNamespace(int userId, String namespace) {
+        String prefix = userId <= 0 ? namespace + "/"
+                : "@" + userId + "/" + namespace + "/";
         java.util.Iterator<String> it = state.settings().keySet().iterator();
         while (it.hasNext()) if (it.next().startsWith(prefix)) it.remove();
     }
 
     public Map<String, String> list(String namespace) {
+        return list(0, namespace);
+    }
+
+    public Map<String, String> list(int userId, String namespace) {
         Map<String, String> result = new LinkedHashMap<>();
-        String prefix = namespace + "/";
+        String prefix = userId <= 0 ? namespace + "/"
+                : "@" + userId + "/" + namespace + "/";
         for (Map.Entry<String, String> entry : state.settings().entrySet()) {
             if (entry.getKey().startsWith(prefix)) {
                 result.put(entry.getKey().substring(prefix.length()), entry.getValue());
@@ -73,5 +95,9 @@ public final class VirtualSettingsService {
             }
         }
         return result;
+    }
+
+    public Map<String, String> allDeviceConfig() {
+        return new LinkedHashMap<>(state.deviceConfig());
     }
 }

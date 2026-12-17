@@ -4,59 +4,15 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.virtualshizuku.service.VirtualActivityService;
 
-import java.util.List;
-
-/** {@code am} and {@code cmd activity} adapter. */
-public final class ActivityCommand implements VirtualCommand {
-    private final VirtualActivityService activities;
-
+/** {@code am} and {@code cmd activity}: schema-routed activity manager CLI. */
+public final class ActivityCommand extends SchemaCommand {
     public ActivityCommand(VirtualActivityService activities) {
-        this.activities = activities;
+        super(buildSchema(activities));
     }
 
-    @Override public String name() {
-        return "am";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.APP_SCHEDULING;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = parser().parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("am: no subcommand\n");
-        String sub = pos.get(0);
-        switch (sub) {
-            case "get-current-user":
-            case "get-current-user-id":
-                return ok(activities.currentUserId() + "\n");
-            case "start":
-            case "start-activity":
-                return start(context.pkg, parsed);
-            case "force-stop":
-                return forceStop(context.pkg, parsed);
-            case "kill":
-            case "kill-all":
-                return ok("");
-            case "startservice":
-            case "start-service":
-            case "start-foreground-service":
-                return startService(context.pkg, parsed);
-            case "broadcast":
-                return broadcast(context.pkg, parsed);
-            case "get-config":
-                return ok("config: {0 1.0 0 1.0 " + "mcc0 mnc0}" + "\n");
-            case "set-debug-app":
-            case "clear-debug-app":
-                return ok("");
-            default:
-                return unsupported("am " + sub);
-        }
-    }
-
-    private static OptionParser parser() {
-        return new OptionParser()
+    private static CommandSchema buildSchema(VirtualActivityService activities) {
+        CommandSchema.Builder root = CommandSchema.builder("am")
+                .capability(Capability.APP_SCHEDULING)
                 .value("-n", "-a", "-d", "-t", "-c", "-p", "-e", "--es", "--ei",
                         "--ez", "--el", "--ef", "--eu", "--esa", "--esn", "--ecn",
                         "--eia", "--eial", "--efg", "--esl", "--efl", "--user",
@@ -67,12 +23,37 @@ public final class ActivityCommand implements VirtualCommand {
                 .flag("-W", "-S", "-N", "--wait", "--stop", "-D", "--no-display",
                         "--cold", "--track-all", "--all-users", "--async",
                         "--receiver-exclude-stopped-packages", "--dump-heap", "-R",
-                        "-P", "-r");
+                        "-P", "-r")
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("am: no subcommand\n");
+                    return unsupported("am " + first);
+                });
+        root.node("get-current-user").handle((ctx, args) ->
+                ok(activities.currentUserId() + "\n"));
+        root.node("get-current-user-id").handle((ctx, args) ->
+                ok(activities.currentUserId() + "\n"));
+        root.node("start", "start-activity")
+                .handle((ctx, args) -> start(activities, ctx.pkg, args));
+        root.node("force-stop").handle((ctx, args) ->
+                forceStop(activities, ctx.pkg, args));
+        root.node("kill").handle((ctx, args) -> ok(""));
+        root.node("kill-all").handle((ctx, args) -> ok(""));
+        root.node("startservice", "start-service", "start-foreground-service")
+                .handle((ctx, args) -> startService(activities, ctx.pkg, args));
+        root.node("broadcast").handle((ctx, args) -> broadcast(activities, ctx.pkg, args));
+        root.node("get-config").handle((ctx, args) ->
+                ok("config: {0 1.0 0 1.0 mcc0 mnc0}\n"));
+        root.node("set-debug-app").handle((ctx, args) -> ok(""));
+        root.node("clear-debug-app").handle((ctx, args) -> ok(""));
+        return root.build();
     }
 
-    private ShellCommandHandler.ShellResult start(String requestingPackage, ParsedArgs parsed) {
-        String component = parsed.value("-n");
-        String packageName = parsed.value("-p");
+    private static ShellCommandHandler.ShellResult start(VirtualActivityService activities,
+                                                          String requestingPackage,
+                                                          ParsedArgs args) {
+        String component = args.value("-n");
+        String packageName = args.value("-p");
         String activityClass = null;
         if (component != null) {
             String[] parts = component.split("/", 2);
@@ -83,29 +64,30 @@ public final class ActivityCommand implements VirtualCommand {
         } else {
             return unsupported("am start (missing -n component or -p package)");
         }
-        if (parsed.has("-S") || parsed.has("--stop")) {
+        if (args.has("-S") || args.has("--stop")) {
             activities.forceStop(requestingPackage, packageName);
         }
-        boolean started = activities.start(requestingPackage, packageName,
-                activityClass);
+        boolean started = activities.start(requestingPackage, packageName, activityClass);
         if (!started) return error("Error: Activity not started\n");
         StringBuilder intent = new StringBuilder();
-        if (parsed.value("-a") != null) intent.append("act=").append(parsed.value("-a")).append(" ");
-        if (parsed.value("-d") != null) intent.append("dat=").append(parsed.value("-d")).append(" ");
+        if (args.value("-a") != null) intent.append("act=").append(args.value("-a")).append(" ");
+        if (args.value("-d") != null) intent.append("dat=").append(args.value("-d")).append(" ");
         intent.append("cmp=").append(component);
         return ok("Starting: Intent { " + intent.toString().trim() + " }\n");
     }
 
-    private ShellCommandHandler.ShellResult forceStop(String requestingPackage, ParsedArgs parsed) {
-        List<String> pos = parsed.positionals();
-        String target = pos.size() > 1 ? pos.get(pos.size() - 1) : null;
+    private static ShellCommandHandler.ShellResult forceStop(VirtualActivityService activities,
+                                                              String requestingPackage,
+                                                              ParsedArgs args) {
+        String target = lastPositional(args);
         if (target == null) return error("am force-stop: missing package\n");
         boolean success = activities.forceStop(requestingPackage, target);
         return success ? ok("") : error("Error: force-stop failed for " + target + "\n");
     }
 
-    private ShellCommandHandler.ShellResult startService(String requestingPackage, ParsedArgs parsed) {
-        String component = parsed.value("-n");
+    private static ShellCommandHandler.ShellResult startService(
+            VirtualActivityService activities, String requestingPackage, ParsedArgs args) {
+        String component = args.value("-n");
         if (component == null) return unsupported("am startservice (missing -n component)");
         String[] parts = component.split("/", 2);
         return activities.startService(requestingPackage, parts[0],
@@ -114,12 +96,18 @@ public final class ActivityCommand implements VirtualCommand {
                 : error("Error: Service not started\n");
     }
 
-    private ShellCommandHandler.ShellResult broadcast(String requestingPackage, ParsedArgs parsed) {
-        String action = parsed.value("-a");
+    private static ShellCommandHandler.ShellResult broadcast(
+            VirtualActivityService activities, String requestingPackage, ParsedArgs args) {
+        String action = args.value("-a");
         if (action == null) return unsupported("am broadcast (missing -a action)");
         boolean ok = activities.broadcast(requestingPackage, action);
         return ok ? ok("Broadcasting: Intent { act=" + action + " }\n")
                 : error("Error: Broadcast failed\n");
+    }
+
+    private static String lastPositional(ParsedArgs parsed) {
+        java.util.List<String> pos = parsed.positionals();
+        return pos.isEmpty() ? null : pos.get(pos.size() - 1);
     }
 
     private static ShellCommandHandler.ShellResult ok(String s) {

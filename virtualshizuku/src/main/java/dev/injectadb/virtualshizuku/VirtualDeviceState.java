@@ -408,18 +408,38 @@ public final class VirtualDeviceState {
     public boolean stayOn() { return stayOn; }
     public void setStayOn(final boolean on) { mutate(() -> stayOn = on); }
 
-    public void putSetting(final String namespace, final String key, final String value) {
+    private static String settingKey(int userId, String namespace, String key) {
+        if (userId <= 0) return namespace + "/" + key;
+        return "@" + userId + "/" + namespace + "/" + key;
+    }
+
+    public void putSetting(final int userId, final String namespace, final String key,
+                           final String value) {
         if (namespace == null || key == null || value == null) return;
-        mutate(() -> settings.put(namespace + "/" + key, value));
+        final String storageKey = settingKey(userId, namespace, key);
+        mutate(() -> settings.put(storageKey, value));
+    }
+
+    public void putSetting(final String namespace, final String key, final String value) {
+        putSetting(0, namespace, key, value);
     }
 
     public String getSetting(String namespace, String key, String fallback) {
-        String value = settings.get(namespace + "/" + key);
+        return getSetting(0, namespace, key, fallback);
+    }
+
+    public String getSetting(int userId, String namespace, String key, String fallback) {
+        String value = settings.get(settingKey(userId, namespace, key));
         return value != null ? value : fallback;
     }
 
+    public void removeSetting(final int userId, final String namespace, final String key) {
+        final String storageKey = settingKey(userId, namespace, key);
+        mutate(() -> settings.remove(storageKey));
+    }
+
     public void removeSetting(final String namespace, final String key) {
-        mutate(() -> settings.remove(namespace + "/" + key));
+        removeSetting(0, namespace, key);
     }
 
     public Map<String, String> settings() {

@@ -6,125 +6,78 @@ import dev.injectadb.virtualshizuku.service.VirtualPackageService;
 
 import java.util.List;
 
-/** {@code pm} and {@code cmd package} adapter over the container package store. */
-public final class PackageCommand implements VirtualCommand {
-    private final VirtualPackageService packages;
-
+/** {@code pm} and {@code cmd package}: schema-routed package manager CLI. */
+public final class PackageCommand extends SchemaCommand {
     public PackageCommand(VirtualPackageService packages) {
-        this.packages = packages;
+        super(buildSchema(packages));
     }
 
-    @Override public String name() {
-        return "pm";
-    }
+    private static CommandSchema buildSchema(VirtualPackageService packages) {
+        CommandSchema.Builder root = CommandSchema.builder("pm")
+                .value("--user", "--display")
+                .capability(Capability.PACKAGE_VISIBILITY)
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("pm: no subcommand\n");
+                    return unsupported("pm " + first);
+                });
 
-    @Override public Capability capability(CommandContext context) {
-        String sub = subcommand(context.args);
-        if (sub == null) return Capability.PACKAGE_VISIBILITY;
-        if (sub.startsWith("install") || sub.startsWith("uninstall")) {
-            return Capability.PACKAGE_INSTALL;
-        }
-        if (sub.equals("enable") || sub.equals("disable") || sub.equals("disable-user")
-                || sub.equals("suspend") || sub.equals("unsuspend")
-                || sub.equals("hide") || sub.equals("unhide")) {
-            return Capability.PACKAGE_FREEZE;
-        }
-        return Capability.PACKAGE_VISIBILITY;
-    }
-
-    private static String subcommand(String[] args) {
-        if (args == null) return null;
-        for (int i = 0; i < args.length; i++) {
-            String arg = args[i];
-            if (arg == null) continue;
-            if (arg.equals("--user")) { i++; continue; }
-            if (arg.startsWith("-")) continue;
-            return arg;
-        }
-        return null;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        String sub = subcommand(context.args);
-        if (sub == null) return error("pm: no subcommand\n");
-        ParsedArgs parsed = parserFor(sub).parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("pm: no subcommand\n");
-        if (!sub.equals(pos.get(0))) sub = pos.get(0);
-        return dispatch(context.pkg, sub, parsed);
-    }
-
-    private static OptionParser parserFor(String sub) {
-        if ("list".equals(sub)) {
-            return new OptionParser()
-                    .value("--user", "--filter", "--display")
-                    .flag("-r", "-d", "-g", "-t", "-k", "-s", "-3", "-f", "-u",
-                            "-l", "-i", "-e", "--show-versioncode");
-        }
-        if (sub.startsWith("install")) {
-            return new OptionParser()
-                    .value("--user", "-i", "-S", "--install-location", "--abi", "-p")
-                    .flag("-r", "-d", "-g", "-t", "-k", "-f", "-u", "--instant",
-                            "--full");
-        }
-        if ("uninstall".equals(sub)) {
-            return new OptionParser()
-                    .value("--user", "-p")
-                    .flag("-k", "-r", "-d", "--full");
-        }
-        if ("resolve-activity".equals(sub)) {
-            return new OptionParser()
-                    .value("--user", "-n", "-a", "-d", "-t", "-c", "--display", "-p")
-                    .flag("--brief", "--components", "--full");
-        }
-        return new OptionParser()
-                .value("--user", "-n", "-p", "--display", "--uid", "--filter")
+        CommandSchema.Builder list = root.node("list")
+                .value("--filter")
                 .flag("-r", "-d", "-g", "-t", "-k", "-s", "-3", "-f", "-u",
-                        "-l", "-e", "--instant", "--brief", "--components",
-                        "--full", "--show-versioncode");
+                        "-l", "-i", "-e", "--show-versioncode")
+                .handle((ctx, args) -> listPackages(packages, ctx.pkg, args));
+        list.node("packages").handle((ctx, args) -> listPackages(packages, ctx.pkg, args));
+        list.node("features").handle((ctx, args) -> listFeatures(packages));
+
+        root.node("path").handle((ctx, args) -> path(packages, ctx.pkg, args));
+        root.node("enable").capability(Capability.PACKAGE_FREEZE)
+                .handle((ctx, args) -> freeze(packages, ctx.pkg, args, false));
+        for (String name : new String[]{"disable", "disable-user", "suspend"}) {
+            root.node(name).capability(Capability.PACKAGE_FREEZE)
+                    .handle((ctx, args) -> freeze(packages, ctx.pkg, args, true));
+        }
+        root.node("unsuspend").capability(Capability.PACKAGE_FREEZE)
+                .handle((ctx, args) -> freeze(packages, ctx.pkg, args, false));
+        root.node("clear").handle((ctx, args) -> clear(packages, ctx.pkg, args));
+        root.node("install").capability(Capability.PACKAGE_INSTALL)
+                .value("-i", "-S", "--install-location", "--abi", "-p")
+                .flag("-r", "-d", "-g", "-t", "-k", "-f", "-u", "--instant", "--full")
+                .handle((ctx, args) -> install(packages, ctx.pkg, args));
+        root.node("uninstall").capability(Capability.PACKAGE_INSTALL)
+                .value("-p")
+                .flag("-k", "-r", "-d", "--full")
+                .handle((ctx, args) -> uninstall(packages, ctx.pkg, args));
+        root.node("grant").handle((ctx, args) -> permission(packages, ctx.pkg, args, true));
+        root.node("revoke").handle((ctx, args) -> permission(packages, ctx.pkg, args, false));
+        root.node("hide").capability(Capability.PACKAGE_FREEZE)
+                .handle((ctx, args) -> hidden(packages, ctx.pkg, args, true));
+        root.node("unhide").capability(Capability.PACKAGE_FREEZE)
+                .handle((ctx, args) -> hidden(packages, ctx.pkg, args, false));
+        root.node("dump").handle((ctx, args) -> dump(packages, ctx.pkg, args));
+        root.node("resolve-activity")
+                .value("-n", "-a", "-d", "-t", "-c", "--display", "-p")
+                .flag("--brief", "--components", "--full")
+                .handle((ctx, args) -> resolveActivity(packages, ctx.pkg, args));
+        root.node("get-install-location").handle((ctx, args) -> ok("0[auto]\n"));
+        root.node("set-install-location").handle((ctx, args) -> ok("Success\n"));
+        root.node("has-feature").value("--name")
+                .handle((ctx, args) -> hasFeature(packages, args));
+        root.node("list-features").handle((ctx, args) -> listFeatures(packages));
+        return root.build();
     }
 
-    private ShellCommandHandler.ShellResult dispatch(String requestingPackage,
-                                                      String sub, ParsedArgs parsed) {
-        switch (sub) {
-            case "list": return list(requestingPackage, parsed);
-            case "path": return path(requestingPackage, parsed);
-            case "enable": return freeze(requestingPackage, parsed, false);
-            case "disable":
-            case "disable-user":
-            case "suspend": return freeze(requestingPackage, parsed, true);
-            case "unsuspend": return freeze(requestingPackage, parsed, false);
-            case "clear": return clear(requestingPackage, parsed);
-            case "install": return install(requestingPackage, parsed);
-            case "uninstall": return uninstall(requestingPackage, parsed);
-            case "grant":
-            case "revoke": return permission(requestingPackage, parsed, sub.equals("grant"));
-            case "hide":
-            case "unhide": return hidden(requestingPackage, parsed, sub.equals("hide"));
-            case "dump": return dump(requestingPackage, parsed);
-            case "resolve-activity": return resolveActivity(requestingPackage, parsed);
-            case "get-install-location": return ok("0[auto]\n");
-            case "set-install-location": return ok("Success\n");
-            case "has-feature": return hasFeature(parsed);
-            case "list-features": return listFeatures();
-            default: return unsupported("pm " + sub);
-        }
-    }
-
-    private ShellCommandHandler.ShellResult list(String requestingPackage, ParsedArgs parsed) {
-        List<String> pos = parsed.positionals();
-        int start = 1;
-        if (start < pos.size() && pos.get(start).equals("packages")) start++;
-        if (start < pos.size() && pos.get(start).equals("features")) {
-            return listFeatures();
-        }
-        String filter = start < pos.size() ? pos.get(start) : parsed.value("--filter");
-        boolean systemOnly = parsed.has("-s");
-        boolean thirdPartyOnly = parsed.has("-3");
-        boolean showPath = parsed.has("-f");
-        boolean showInstaller = parsed.has("-i");
-        boolean disabledOnly = parsed.has("-d");
-        boolean enabledOnly = parsed.has("-e");
+    private static ShellCommandHandler.ShellResult listPackages(VirtualPackageService packages,
+                                                                String requestingPackage,
+                                                                ParsedArgs args) {
+        String filter = args.positional(0);
+        if (filter == null) filter = args.value("--filter");
+        boolean systemOnly = args.has("-s");
+        boolean thirdPartyOnly = args.has("-3");
+        boolean showPath = args.has("-f");
+        boolean showInstaller = args.has("-i");
+        boolean disabledOnly = args.has("-d");
+        boolean enabledOnly = args.has("-e");
 
         StringBuilder out = new StringBuilder();
         for (VirtualPackageService.Entry entry : packages.packages(requestingPackage)) {
@@ -146,8 +99,9 @@ public final class PackageCommand implements VirtualCommand {
         return ok(out.toString());
     }
 
-    private ShellCommandHandler.ShellResult path(String requestingPackage, ParsedArgs parsed) {
-        String target = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult path(VirtualPackageService packages,
+                                                         String requestingPackage, ParsedArgs args) {
+        String target = lastPositional(args);
         if (target == null) return error("pm path: missing package\n");
         if (!packages.contains(requestingPackage, target)) {
             return error("Package " + target + " not found\n");
@@ -155,9 +109,10 @@ public final class PackageCommand implements VirtualCommand {
         return ok("package:" + packages.apkPath(requestingPackage, target) + "\n");
     }
 
-    private ShellCommandHandler.ShellResult freeze(String requestingPackage,
-                                                   ParsedArgs parsed, boolean frozen) {
-        String target = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult freeze(VirtualPackageService packages,
+                                                           String requestingPackage,
+                                                           ParsedArgs args, boolean frozen) {
+        String target = lastPositional(args);
         if (target == null) return error("pm: missing package\n");
         boolean result = packages.setEnabled(requestingPackage, target, !frozen);
         if (!result) return error("Failed to change state of " + target + "\n");
@@ -165,50 +120,56 @@ public final class PackageCommand implements VirtualCommand {
                 + (frozen ? "disabled" : "enabled") + "\n");
     }
 
-    private ShellCommandHandler.ShellResult clear(String requestingPackage, ParsedArgs parsed) {
-        String target = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult clear(VirtualPackageService packages,
+                                                          String requestingPackage, ParsedArgs args) {
+        String target = lastPositional(args);
         if (target == null) return error("pm clear: missing package\n");
         return packages.clearData(requestingPackage, target)
                 ? ok("Success\n") : error("Failed\n");
     }
 
-    private ShellCommandHandler.ShellResult install(String requestingPackage, ParsedArgs parsed) {
-        String apk = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult install(VirtualPackageService packages,
+                                                            String requestingPackage, ParsedArgs args) {
+        String apk = lastPositional(args);
         if (apk == null) return error("pm install: missing apk\n");
         return packages.install(requestingPackage, apk)
                 ? ok("Success\n") : error("Failure [INSTALL_FAILED]\n");
     }
 
-    private ShellCommandHandler.ShellResult uninstall(String requestingPackage, ParsedArgs parsed) {
-        String target = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult uninstall(VirtualPackageService packages,
+                                                              String requestingPackage, ParsedArgs args) {
+        String target = lastPositional(args);
         if (target == null) return error("pm uninstall: missing package\n");
         return packages.uninstall(requestingPackage, target)
                 ? ok("Success\n") : error("Failure [DELETE_FAILED]\n");
     }
 
-    private ShellCommandHandler.ShellResult permission(String requestingPackage,
-                                                       ParsedArgs parsed, boolean grant) {
-        List<String> pos = parsed.positionals();
-        if (pos.size() < 3) return error("pm " + (grant ? "grant" : "revoke")
+    private static ShellCommandHandler.ShellResult permission(VirtualPackageService packages,
+                                                               String requestingPackage,
+                                                               ParsedArgs args, boolean grant) {
+        List<String> pos = args.positionals();
+        if (pos.size() < 2) return error("pm " + (grant ? "grant" : "revoke")
                 + ": usage <package> <permission>\n");
-        String target = pos.get(1);
-        String permission = pos.get(2);
+        String target = pos.get(0);
+        String permission = pos.get(1);
         return packages.grantPermission(requestingPackage, target, permission, grant)
                 ? ok("") : error("Failed to " + (grant ? "grant " : "revoke ")
                         + permission + "\n");
     }
 
-    private ShellCommandHandler.ShellResult hidden(String requestingPackage,
-                                                   ParsedArgs parsed, boolean hidden) {
-        String target = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult hidden(VirtualPackageService packages,
+                                                           String requestingPackage,
+                                                           ParsedArgs args, boolean hidden) {
+        String target = lastPositional(args);
         if (target == null) return error("pm: missing package\n");
         return packages.setHidden(requestingPackage, target, hidden)
                 ? ok("Package " + target + " new hidden state: " + hidden + "\n")
                 : error("Failed to " + (hidden ? "hide " : "unhide ") + target + "\n");
     }
 
-    private ShellCommandHandler.ShellResult dump(String requestingPackage, ParsedArgs parsed) {
-        String target = lastPositional(parsed);
+    private static ShellCommandHandler.ShellResult dump(VirtualPackageService packages,
+                                                         String requestingPackage, ParsedArgs args) {
+        String target = lastPositional(args);
         if (target == null) return error("pm dump: missing package\n");
         if (!packages.contains(requestingPackage, target)) {
             return error("Package " + target + " not found\n");
@@ -219,13 +180,13 @@ public final class PackageCommand implements VirtualCommand {
                 + "  enabled=" + (packages.isEnabled(target) ? 1 : 0) + "\n");
     }
 
-    private ShellCommandHandler.ShellResult resolveActivity(String requestingPackage,
-                                                            ParsedArgs parsed) {
-        String component = parsed.value("-n");
+    private static ShellCommandHandler.ShellResult resolveActivity(VirtualPackageService packages,
+                                                                    String requestingPackage,
+                                                                    ParsedArgs args) {
+        String component = args.value("-n");
         if (component == null) {
-            List<String> pos = parsed.positionals();
-            for (int i = 1; i < pos.size(); i++) {
-                if (pos.get(i).contains("/")) { component = pos.get(i); break; }
+            for (String positional : args.positionals()) {
+                if (positional.contains("/")) { component = positional; break; }
             }
         }
         if (component == null) return unsupported("pm resolve-activity (missing component)");
@@ -233,12 +194,12 @@ public final class PackageCommand implements VirtualCommand {
         if (!packages.contains(requestingPackage, pkg)) {
             return error("No activity found\n");
         }
-        if (parsed.has("--brief")) return ok(component + "\n");
+        if (args.has("--brief")) return ok(component + "\n");
         return ok("priority=0 preferredOrder=0 match=0x0 specificIndex=-1 isDefault=true\n"
                 + "  " + component + "\n");
     }
 
-    private ShellCommandHandler.ShellResult listFeatures() {
+    private static ShellCommandHandler.ShellResult listFeatures(VirtualPackageService packages) {
         StringBuilder out = new StringBuilder();
         for (String feature : packages.features()) {
             out.append("feature:").append(feature).append("\n");
@@ -246,11 +207,10 @@ public final class PackageCommand implements VirtualCommand {
         return ok(out.toString());
     }
 
-    private ShellCommandHandler.ShellResult hasFeature(ParsedArgs parsed) {
-        String name = null;
-        List<String> pos = parsed.positionals();
-        if (pos.size() > 1) name = pos.get(1);
-        if (name == null) name = parsed.value("--name");
+    private static ShellCommandHandler.ShellResult hasFeature(VirtualPackageService packages,
+                                                               ParsedArgs args) {
+        String name = args.positional(0);
+        if (name == null) name = args.value("--name");
         if (name == null) return error("pm has-feature: missing feature name\n");
         return packages.hasFeature(name) ? ok("") : new ShellCommandHandler.ShellResult(1, "", "");
     }

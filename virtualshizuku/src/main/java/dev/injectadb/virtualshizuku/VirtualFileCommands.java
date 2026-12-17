@@ -1,7 +1,8 @@
 package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.ShellCommandHandler;
-import dev.injectadb.api.VirtualContainer;
+import dev.injectadb.virtualshizuku.service.VirtualActivityService;
+import dev.injectadb.virtualshizuku.service.VirtualFileService;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -27,12 +28,14 @@ final class VirtualFileCommands {
     private static final int MAX_READ = 4 * 1024 * 1024;
     private static final int MAX_WALK = 20000;
 
-    private final VirtualContainer container;
+    private final VirtualFileService files;
+    private final VirtualActivityService activities;
     private final ThreadLocal<String> currentCwd = new ThreadLocal<>();
     private final ThreadLocal<byte[]> currentStdin = new ThreadLocal<>();
 
-    VirtualFileCommands(VirtualContainer container) {
-        this.container = container;
+    VirtualFileCommands(VirtualFileService files, VirtualActivityService activities) {
+        this.files = files;
+        this.activities = activities;
     }
 
     ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args) {
@@ -87,22 +90,11 @@ final class VirtualFileCommands {
     }
 
     private File resolve(String pkg, String path) {
-        if (path == null) return null;
-        if (!path.startsWith("/")) {
-            String cwd = currentCwd.get();
-            if (cwd != null && !cwd.isEmpty()) {
-                path = cwd.endsWith("/") ? cwd + path : cwd + "/" + path;
-            }
-        }
-        String real = container.resolveShellPath(pkg, path);
-        if (real == null || real.isEmpty()) return null;
-        if (!container.isFileCommandAllowed(pkg, real)) return null;
-        return new File(real);
+        return files.resolve(pkg, path, currentCwd.get());
     }
 
     private String display(String pkg, File f) {
-        String p = container.displayShellPath(pkg, f.getAbsolutePath());
-        return p != null ? p : f.getAbsolutePath();
+        return files.display(pkg, f);
     }
 
     private ShellCommandHandler.ShellResult ls(String pkg, String[] args) {
@@ -613,7 +605,7 @@ final class VirtualFileCommands {
     }
 
     private ShellCommandHandler.ShellResult ps() {
-        List<String> procs = container.runningProcesses();
+        List<String> procs = activities.runningProcesses();
         StringBuilder out = new StringBuilder("USER           PID  PPID     VSIZE  RSS     WCHAN    PC         NAME\n");
         for (String line : procs) {
             String[] p = line.split(" ");
@@ -626,7 +618,7 @@ final class VirtualFileCommands {
     private ShellCommandHandler.ShellResult pidof(String pkg, String[] args) {
         if (args.length == 0) return err("pidof: missing name\n");
         StringBuilder out = new StringBuilder();
-        for (String line : container.runningProcesses()) {
+        for (String line : activities.runningProcesses()) {
             String[] p = line.split(" ");
             if (p.length >= 3 && p[2].equals(args[0])) out.append(p[0]).append(" ");
         }
@@ -641,7 +633,7 @@ final class VirtualFileCommands {
         if (pids.isEmpty()) return err("kill: missing pid\n");
         for (String pid : pids) {
             String procName = null;
-            for (String line : container.runningProcesses()) {
+            for (String line : activities.runningProcesses()) {
                 String[] p = line.split(" ");
                 if (p.length >= 3 && p[0].equals(pid)) { procName = p[2]; break; }
             }
@@ -649,7 +641,7 @@ final class VirtualFileCommands {
             String base = procName;
             int colon = base.indexOf(':');
             if (colon > 0) base = base.substring(0, colon);
-            container.forceStop(pkg, base);
+            activities.forceStop(pkg, base);
         }
         return ShellCommandHandler.ShellResult.ok("");
     }

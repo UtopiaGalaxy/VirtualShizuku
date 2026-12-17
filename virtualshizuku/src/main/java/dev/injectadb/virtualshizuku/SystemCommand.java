@@ -10,11 +10,9 @@ import java.util.Map;
 /** Small, state-only system commands plus wm/getprop/setprop/service. */
 public final class SystemCommand implements VirtualCommand {
     private final VirtualSystemServices services;
-    private final VirtualDeviceState state;
 
-    public SystemCommand(VirtualSystemServices services, VirtualDeviceState state) {
+    public SystemCommand(VirtualSystemServices services) {
         this.services = services;
-        this.state = state;
     }
 
     @Override public String name() {
@@ -54,13 +52,13 @@ public final class SystemCommand implements VirtualCommand {
         List<String> pos = parsed.positionals();
         if (pos.isEmpty()) {
             StringBuilder out = new StringBuilder();
-            for (Map.Entry<String, String> entry : state.properties().entrySet()) {
+            for (Map.Entry<String, String> entry : services.device.properties().entrySet()) {
                 out.append("[").append(entry.getKey()).append("]: [")
                         .append(entry.getValue()).append("]\n");
             }
             return ok(out.toString());
         }
-        return ok(state.getProperty(pos.get(0), "") + "\n");
+        return ok(services.device.property(pos.get(0), "") + "\n");
     }
 
     private ShellCommandHandler.ShellResult setprop(CommandContext context) {
@@ -69,7 +67,7 @@ public final class SystemCommand implements VirtualCommand {
         if (pos.size() < 2) return error("setprop: usage <name> <value>\n");
         String value = pos.size() == 2 ? pos.get(1)
                 : dev.injectadb.api.Compat.join(" ", pos.subList(1, pos.size()).toArray(new String[0]));
-        state.setProperty(pos.get(0), value);
+        services.device.setProperty(pos.get(0), value);
         return ok("");
     }
 
@@ -152,26 +150,27 @@ public final class SystemCommand implements VirtualCommand {
             if ("stayon".equals(action)) {
                 if (pos.size() > 2) {
                     String value = pos.get(2);
-                    if ("true".equals(value)) state.setStayOn(true);
-                    else if ("false".equals(value)) state.setStayOn(false);
+                    if ("true".equals(value)) services.power.setStayOn(true);
+                    else if ("false".equals(value)) services.power.setStayOn(false);
                     else if (!"usb".equals(value) && !"ac".equals(value)) {
                         return error("svc power stayon: expected true|false|usb|ac\n");
                     }
                 }
-                return ok("StayOn is: " + (state.stayOn() ? "true" : "false") + "\n");
+                return ok("StayOn is: " + (services.power.stayOn() ? "true" : "false") + "\n");
             }
             if ("reboot".equals(action) || "shutdown".equals(action)) {
                 return unsupported("svc power " + action);
             }
         }
-        if ("wifi".equals(service)) return toggle("wifi", action, state.wifiEnabled(),
-                enabled -> state.setWifiEnabled(enabled));
-        if ("data".equals(service)) return toggle("data", action, state.dataEnabled(),
-                enabled -> state.setDataEnabled(enabled));
+        if ("wifi".equals(service)) return toggle("wifi", action, services.device.wifiEnabled(),
+                enabled -> services.device.setWifiEnabled(enabled));
+        if ("data".equals(service)) return toggle("data", action, services.device.dataEnabled(),
+                enabled -> services.device.setDataEnabled(enabled));
         if ("bluetooth".equals(service)) return toggle("bluetooth", action,
-                state.bluetoothEnabled(), enabled -> state.setBluetoothEnabled(enabled));
-        if ("nfc".equals(service)) return toggle("nfc", action, state.nfcEnabled(),
-                enabled -> state.setNfcEnabled(enabled));
+                services.device.bluetoothEnabled(),
+                enabled -> services.device.setBluetoothEnabled(enabled));
+        if ("nfc".equals(service)) return toggle("nfc", action, services.device.nfcEnabled(),
+                enabled -> services.device.setNfcEnabled(enabled));
         return unsupported("svc " + dev.injectadb.api.Compat.join(" ", context.args));
     }
 

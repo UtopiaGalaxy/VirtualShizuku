@@ -6,61 +6,56 @@ import dev.injectadb.virtualshizuku.service.VirtualAppOpsService;
 
 import java.util.List;
 
-/** {@code appops} and {@code cmd appops}. */
-public final class AppOpsCommand implements VirtualCommand {
-    private final VirtualAppOpsService appOps;
-
+/** {@code appops} and {@code cmd appops}: schema-routed AppOps CLI. */
+public final class AppOpsCommand extends SchemaCommand {
     public AppOpsCommand(VirtualAppOpsService appOps) {
-        this.appOps = appOps;
+        super(buildSchema(appOps));
     }
 
-    @Override public String name() {
-        return "appops";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.APP_OPS_WRITE;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
-                .value("--user", "--uid", "--package", "--attribution", "--mode",
-                        "--op")
+    private static CommandSchema buildSchema(VirtualAppOpsService appOps) {
+        CommandSchema.Builder root = CommandSchema.builder("appops")
+                .capability(Capability.APP_OPS_WRITE)
+                .value("--user", "--uid", "--package", "--attribution", "--mode", "--op")
                 .flag("-h", "--help")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (pos.isEmpty()) return error("appops: no subcommand\n");
-        String sub = pos.get(0);
-        switch (sub) {
-            case "get": {
-                String target = parsed.value("--package");
-                if (target == null && pos.size() > 1) target = pos.get(1);
-                if (target == null) return error("appops get: missing package\n");
-                return ok(appOps.get(context.pkg, target));
-            }
-            case "set": {
-                String target = parsed.value("--package");
-                String op = parsed.value("--op");
-                String mode = parsed.value("--mode");
-                if (pos.size() > 1 && target == null) target = pos.get(1);
-                if (pos.size() > 2 && op == null) op = pos.get(2);
-                if (pos.size() > 3 && mode == null) mode = pos.get(3);
-                if (target == null || op == null || mode == null) {
-                    return error("appops set: usage <package> <op> <mode>\n");
-                }
-                return appOps.set(context.pkg, target, op, mode)
-                        ? ok("") : error("Failed to set appop\n");
-            }
-            case "reset": {
-                String target = parsed.value("--package");
-                if (target == null && pos.size() > 1) target = pos.get(1);
-                return ok("");
-            }
-            case "write":
-                return ok("Success\n");
-            default:
-                return unsupported("appops " + sub);
+                .handle((ctx, args) -> {
+                    String first = args.positional(0);
+                    if (first == null) return error("appops: no subcommand\n");
+                    return unsupported("appops " + first);
+                });
+        root.node("get").handle((ctx, args) -> get(appOps, ctx.pkg, args));
+        root.node("set").handle((ctx, args) -> set(appOps, ctx.pkg, args));
+        root.node("reset").handle((ctx, args) -> reset(ctx.pkg, args));
+        root.node("write").handle((ctx, args) -> ok("Success\n"));
+        return root.build();
+    }
+
+    private static ShellCommandHandler.ShellResult get(VirtualAppOpsService appOps,
+                                                       String requestingPackage, ParsedArgs args) {
+        String target = args.value("--package");
+        if (target == null) target = args.positional(0);
+        if (target == null) return error("appops get: missing package\n");
+        return ok(appOps.get(requestingPackage, target));
+    }
+
+    private static ShellCommandHandler.ShellResult set(VirtualAppOpsService appOps,
+                                                       String requestingPackage, ParsedArgs args) {
+        List<String> pos = args.positionals();
+        String target = args.value("--package");
+        String op = args.value("--op");
+        String mode = args.value("--mode");
+        if (target == null && pos.size() > 0) target = pos.get(0);
+        if (op == null && pos.size() > 1) op = pos.get(1);
+        if (mode == null && pos.size() > 2) mode = pos.get(2);
+        if (target == null || op == null || mode == null) {
+            return error("appops set: usage <package> <op> <mode>\n");
         }
+        return appOps.set(requestingPackage, target, op, mode)
+                ? ok("") : error("Failed to set appop\n");
+    }
+
+    private static ShellCommandHandler.ShellResult reset(String requestingPackage,
+                                                         ParsedArgs args) {
+        return ok("");
     }
 
     private static ShellCommandHandler.ShellResult ok(String s) {

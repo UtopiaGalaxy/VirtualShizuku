@@ -3,12 +3,13 @@ package dev.injectadb.virtualshizuku;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualDiagnostics;
+import dev.injectadb.virtualshizuku.service.VirtualPackageService;
 import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
 import java.util.List;
 import java.util.Map;
 
-/** Generic {@code dumpsys <service>}: one dispatcher, service-specific output. */
+/** Generic {@code dumpsys <service>}: one dispatcher, DumpWriter reports. */
 public final class DumpsysCommand implements VirtualCommand {
     private final VirtualSystemServices services;
     private final VirtualDeviceState state;
@@ -34,16 +35,20 @@ public final class DumpsysCommand implements VirtualCommand {
                 .parse(context.args);
         List<String> pos = parsed.positionals();
         if (parsed.has("-l") || parsed.has("--list")) {
-            return ok("package\nactivity\nwindow\ndisplay\npower\nbattery\nsettings\n"
-                    + "appops\nmeminfo\nuser\nservices\nconnectivity\nwifi\n"
-                    + "bluetooth_manager\nnfc\ntelephony.registry\n"
-                    + "notification\nclipboard\ninput\nalarm\njobscheduler\n");
+            return ok(new DumpWriter()
+                    .line("package").line("activity").line("window").line("display")
+                    .line("power").line("battery").line("settings").line("appops")
+                    .line("meminfo").line("user").line("services").line("connectivity")
+                    .line("wifi").line("bluetooth_manager").line("nfc")
+                    .line("telephony.registry").line("notification").line("clipboard")
+                    .line("input").line("alarm").line("jobscheduler"));
         }
-        if (parsed.has("--help") || parsed.has("-h") || pos.isEmpty()) {
+        if (parsed.has("-h") || parsed.has("--help") || pos.isEmpty()) {
             return error("dumpsys: usage dumpsys <service> [args]\n");
         }
         String service = pos.get(0);
         ParsedArgs rest = parsed.dropPositionals(1);
+        int userId = parseUserId(parsed.value("--user"));
         switch (service) {
             case "battery":
             case "power":
@@ -58,58 +63,73 @@ public final class DumpsysCommand implements VirtualCommand {
             case "window":
                 return display(context.pkg, service);
             case "settings":
-                return settingsDump(rest);
+                return settingsDump(rest, userId);
             case "appops":
                 return appOps(context.pkg, rest);
             case "meminfo":
                 return meminfo(rest);
             case "user":
-                return ok("Current user: 0\nUserInfo{0:Owner:13}\n");
+                return ok(new DumpWriter()
+                        .line("Current user: " + services.activities.currentUserId())
+                        .line("UserInfo{0:Owner:13}"));
             case "services":
-                return ok("VirtualShizuku service list:\n"
-                        + "  package\n  activity\n  appops\n  settings\n  window\n"
-                        + "  display\n  power\n  input\n");
+                return ok(new DumpWriter()
+                        .heading("VirtualShizuku service list:")
+                        .line("  package").line("  activity").line("  appops")
+                        .line("  settings").line("  window").line("  display")
+                        .line("  power").line("  input"));
             case "connectivity":
-                return ok("Virtual network state: "
-                        + (state.airplaneMode() ? "airplane-mode" : "connected")
-                        + "\nAirplane mode: " + state.airplaneMode() + "\n"
-                        + "Mobile data: " + state.dataEnabled() + "\n"
-                        + "Active default network: " + (state.dataEnabled() ? "1" : "none")
-                        + "\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual network state: "
+                                + (services.device.airplaneMode() ? "airplane-mode" : "connected"))
+                        .property("", "Airplane mode", services.device.airplaneMode())
+                        .property("", "Mobile data", services.device.dataEnabled())
+                        .property("", "Active default network",
+                                services.device.dataEnabled() ? "1" : "none"));
             case "wifi":
-                return ok("Virtual Wi-Fi state: "
-                        + (state.wifiEnabled() ? "enabled" : "disabled") + "\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual Wi-Fi state: "
+                                + (services.device.wifiEnabled() ? "enabled" : "disabled")));
             case "bluetooth_manager":
-                return ok("Virtual Bluetooth state: "
-                        + (state.bluetoothEnabled() ? "enabled" : "disabled") + "\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual Bluetooth state: "
+                                + (services.device.bluetoothEnabled() ? "enabled" : "disabled")));
             case "nfc":
-                return ok("Virtual NFC state: "
-                        + (state.nfcEnabled() ? "enabled" : "disabled") + "\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual NFC state: "
+                                + (services.device.nfcEnabled() ? "enabled" : "disabled")));
             case "telephony.registry":
-                return ok("Virtual telephony registry: airplaneMode="
-                        + state.airplaneMode() + "\n");
+                return ok(new DumpWriter().field("Virtual telephony registry: airplaneMode",
+                        services.device.airplaneMode()));
             case "notification":
-                return ok("Virtual notification service: no notifications\n");
+                return ok(new DumpWriter().heading("Virtual notification service: no notifications"));
             case "clipboard":
-                return ok("Virtual clipboard service: isolated per package\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual clipboard service: isolated per package"));
             case "input":
-                return ok("Virtual input service\n  displayWidth="
-                        + services.display.effectiveSize().split("x")[0] + "\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual input service")
+                        .field("  displayWidth",
+                                services.display.effectiveSize().split("x")[0]));
             case "lock_settings":
-                return ok("lockscreenDisabled=" + state.lockscreenDisabled() + "\n");
+                return ok(new DumpWriter().field("lockscreenDisabled",
+                        state.lockscreenDisabled()));
             case "device_config":
                 return deviceConfigDump(rest);
             case "cpuinfo":
-                return ok("processor\t: virtual (" + state.getProperty("ro.product.model", "")
-                        + ")\n");
+                return ok(new DumpWriter().line("processor\t: virtual ("
+                        + services.device.property("ro.product.model", "") + ")"));
             case "SurfaceFlinger":
-                return ok("Virtual display size: " + services.display.effectiveSize() + "\n");
+                return ok(new DumpWriter().heading("Virtual display size: "
+                        + services.display.effectiveSize()));
             case "alarm":
-                return ok("Virtual alarm manager:\n"
-                        + "  pending alarms: 0\n  next wakeup: none\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual alarm manager:")
+                        .line("  pending alarms: 0").line("  next wakeup: none"));
             case "jobscheduler":
-                return ok("Virtual job scheduler:\n"
-                        + "  registered jobs: 0\n  active jobs: 0\n");
+                return ok(new DumpWriter()
+                        .heading("Virtual job scheduler:")
+                        .line("  registered jobs: 0").line("  active jobs: 0"));
             default:
                 return new ShellCommandHandler.ShellResult(127, "",
                         "Can't find service: " + service + "\n");
@@ -117,162 +137,175 @@ public final class DumpsysCommand implements VirtualCommand {
     }
 
     private ShellCommandHandler.ShellResult battery() {
-        return ok("Current Battery Service state:\n"
-                + "  AC powered: true\n"
-                + "  USB powered: false\n"
-                + "  Wireless powered: false\n"
-                + "  status: 2\n"
-                + "  health: 2\n"
-                + "  present: true\n"
-                + "  level: " + services.power.batteryLevel() + "\n"
-                + "  scale: 100\n"
-                + "  voltage: 4000\n"
-                + "  temperature: 300\n");
+        return ok(new DumpWriter()
+                .heading("Current Battery Service state:")
+                .line("  AC powered: true")
+                .line("  USB powered: false")
+                .line("  Wireless powered: false")
+                .line("  status: 2")
+                .line("  health: 2")
+                .line("  present: true")
+                .property("  ", "level", services.power.batteryLevel())
+                .line("  scale: 100")
+                .line("  voltage: 4000")
+                .line("  temperature: 300"));
     }
 
     private ShellCommandHandler.ShellResult activity(String requestingPackage, ParsedArgs rest) {
         String sub = rest.positional(0);
         if ("services".equals(sub)) {
-            StringBuilder out = new StringBuilder(
-                    "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n");
+            DumpWriter out = new DumpWriter()
+                    .heading("ACTIVITY MANAGER SERVICES (dumpsys activity services)");
             int index = 0;
             for (String service : services.activities.runningServices()) {
                 String[] parts = service.split(" ");
-                out.append("  * ServiceRecord{").append(Integer.toHexString(service.hashCode()))
-                        .append(" u0 ").append(parts[0]).append("}\n")
-                        .append("    packageName=").append(parts[0].split("/")[0])
-                        .append(" processName=")
-                        .append(parts.length > 2 ? parts[2] : parts[0].split("/")[0])
-                        .append("\n    app=ProcessRecord{")
-                        .append(Integer.toHexString(index++)).append(" ")
-                        .append(parts.length > 1 ? parts[1] : "0").append(":")
-                        .append(parts.length > 2 ? parts[2] : "").append("/u0a0}\n");
+                out.line("  * ServiceRecord{" + Integer.toHexString(service.hashCode())
+                        + " u0 " + parts[0] + "}")
+                        .line("    packageName=" + parts[0].split("/")[0])
+                        .line("    processName="
+                                + (parts.length > 2 ? parts[2] : parts[0].split("/")[0]))
+                        .line("    app=ProcessRecord{"
+                                + Integer.toHexString(index++) + " "
+                                + (parts.length > 1 ? parts[1] : "0") + ":"
+                                + (parts.length > 2 ? parts[2] : "") + "/u0a0}");
             }
-            return ok(out.toString());
+            return ok(out);
         }
         if ("lru".equals(sub) || "processes".equals(sub)) {
-            StringBuilder out = new StringBuilder(
-                    "ACTIVITY MANAGER LRU PROCESSES (dumpsys activity lru)\n");
+            DumpWriter out = new DumpWriter()
+                    .heading("ACTIVITY MANAGER LRU PROCESSES (dumpsys activity lru)");
             int index = 0;
             for (String process : services.activities.runningProcesses()) {
                 String[] parts = process.split(" ");
-                out.append("  #").append(index++).append(": fg  TOP  ")
-                        .append(parts.length > 2 ? parts[2] : "").append(" pid=")
-                        .append(parts.length > 0 ? parts[0] : "0").append(" uid=")
-                        .append(parts.length > 1 ? parts[1] : "0").append("\n");
+                out.line("  #" + index++ + ": fg  TOP  "
+                        + (parts.length > 2 ? parts[2] : "") + " pid="
+                        + (parts.length > 0 ? parts[0] : "0") + " uid="
+                        + (parts.length > 1 ? parts[1] : "0"));
             }
-            return ok(out.toString());
+            return ok(out);
         }
         if ("providers".equals(sub)) {
-            return ok("Currently installed providers (virtual): none\n");
+            return ok(new DumpWriter()
+                    .heading("Currently installed providers (virtual): none"));
         }
         if ("intents".equals(sub) || "broadcasts".equals(sub)) {
-            return ok("ACTIVITY MANAGER BROADCAST STATE (virtual)\n");
+            return ok(new DumpWriter().heading("ACTIVITY MANAGER BROADCAST STATE (virtual)"));
         }
         String top = services.activities.topPackage();
         VirtualDiagnostics.log("dumpsys activity top=" + top
                 + " requestingPackage=" + requestingPackage);
-        return ok("topResumedActivity=" + (top == null ? "null" : top) + "\n"
-                + "mResumedActivity=" + (top == null ? "null" : top) + "\n");
+        return ok(new DumpWriter()
+                .field("topResumedActivity", top == null ? "null" : top)
+                .field("mResumedActivity", top == null ? "null" : top));
     }
 
     private ShellCommandHandler.ShellResult packageDump(String requestingPackage, ParsedArgs rest) {
         String target = rest.positional(0);
         if (target == null) {
-            StringBuilder out = new StringBuilder();
-            for (dev.injectadb.virtualshizuku.service.VirtualPackageService.Entry entry
+            DumpWriter out = new DumpWriter();
+            for (VirtualPackageService.Entry entry
                     : services.packages.packages(requestingPackage)) {
-                out.append("Package [").append(entry.packageName).append("]\n");
+                out.line("Package [" + entry.packageName + "]");
             }
-            return ok(out.toString());
+            return ok(out);
         }
         if (!services.packages.contains(requestingPackage, target)) {
             return new ShellCommandHandler.ShellResult(127, "",
                     "Package " + target + " not found\n");
         }
         String path = services.packages.apkPath(requestingPackage, target);
-        return ok("Package [" + target + "]\n  codePath="
-                + path + "\n");
+        return ok(new DumpWriter()
+                .heading("Package [" + target + "]")
+                .field("  codePath", path));
     }
 
     private ShellCommandHandler.ShellResult display(String requestingPackage, String service) {
         String top = services.activities.topPackage();
         if ("window".equals(service)) {
-            return ok("WINDOW MANAGER DISPLAY CONTENTS (virtual)\n"
-                    + "  Display: mDisplayId=0\n"
-                    + "    mCurrentFocus=Window{0 u0 "
-                    + (top != null ? top : "null") + "}\n"
-                    + "    mFocusedApp=AppWindowToken{0 " + (top != null ? top : "null") + "}\n");
+            return ok(new DumpWriter()
+                    .heading("WINDOW MANAGER DISPLAY CONTENTS (virtual)")
+                    .line("  Display: mDisplayId=0")
+                    .line("    mCurrentFocus=Window{0 u0 "
+                            + (top != null ? top : "null") + "}")
+                    .line("    mFocusedApp=AppWindowToken{0 "
+                            + (top != null ? top : "null") + "}"));
         }
-        StringBuilder out = new StringBuilder("DISPLAY MANAGER (virtual)\n"
-                + "  mDisplayId=0\n"
-                + "  Physical size: " + services.display.physicalSize() + "\n"
-                + "  Physical density: " + services.display.physicalDensity() + "\n");
+        DumpWriter out = new DumpWriter()
+                .heading("DISPLAY MANAGER (virtual)")
+                .line("  mDisplayId=0")
+                .property("  ", "Physical size", services.display.physicalSize())
+                .property("  ", "Physical density", services.display.physicalDensity());
         if (services.display.overrideSize() != null) {
-            out.append("  Override size: ").append(services.display.overrideSize()).append("\n");
+            out.property("  ", "Override size", services.display.overrideSize());
         }
         if (services.display.overrideDensity() != null) {
-            out.append("  Override density: ").append(services.display.overrideDensity())
-                    .append("\n");
+            out.property("  ", "Override density", services.display.overrideDensity());
         }
-        return ok(out.toString());
+        return ok(out);
     }
 
-    private ShellCommandHandler.ShellResult settingsDump(ParsedArgs rest) {
+    private ShellCommandHandler.ShellResult settingsDump(ParsedArgs rest, int userId) {
         String namespace = rest.positional(0);
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String, String> entry : state.settings().entrySet()) {
+        DumpWriter out = new DumpWriter();
+        for (Map.Entry<String, String> entry : services.settings.all().entrySet()) {
             String key = entry.getKey();
             int slash = key.indexOf('/');
             String ns = slash >= 0 ? key.substring(0, slash) : "";
             if (namespace != null && !namespace.equals(ns)) continue;
-            out.append(ns).append("/").append(slash >= 0 ? key.substring(slash + 1) : key)
-                    .append("=").append(entry.getValue()).append("\n");
+            out.field(ns + "/" + (slash >= 0 ? key.substring(slash + 1) : key), entry.getValue());
         }
-        return ok(out.toString());
+        return ok(out);
     }
 
     private ShellCommandHandler.ShellResult appOps(String requestingPackage, ParsedArgs rest) {
         String target = rest.positional(0);
-        if (target == null) return ok("No operations.\n");
-        return ok(services.appOps.get(requestingPackage, target));
+        if (target == null) return ok(new DumpWriter().heading("No operations."));
+        return ok(new DumpWriter().raw(services.appOps.get(requestingPackage, target)));
     }
 
     private ShellCommandHandler.ShellResult meminfo(ParsedArgs rest) {
         String target = rest.positional(0);
-        StringBuilder out = new StringBuilder();
+        DumpWriter out = new DumpWriter();
         for (String process : services.activities.runningProcesses()) {
             String[] parts = process.split(" ");
             String name = parts.length > 2 ? parts[2] : "";
             if (target != null && !name.startsWith(target)) continue;
-            out.append("** MEMINFO in pid ").append(parts.length > 0 ? parts[0] : "0")
-                    .append(" [").append(name).append("] **\n")
-                    .append("                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap\n")
-                    .append("                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free\n")
-                    .append("                ------   ------   ------   ------   ------   ------   ------   ------\n")
-                    .append("  Native Heap        0        0        0        0        0        0        0        0\n")
-                    .append("  Dalvik Heap        0        0        0        0        0        0        0        0\n")
-                    .append("        TOTAL        0        0        0        0        0        0        0        0\n");
+            out.heading("** MEMINFO in pid " + (parts.length > 0 ? parts[0] : "0")
+                    + " [" + name + "] **")
+                    .line("                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap")
+                    .line("                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free")
+                    .line("                ------   ------   ------   ------   ------   ------   ------   ------")
+                    .line("  Native Heap        0        0        0        0        0        0        0        0")
+                    .line("  Dalvik Heap        0        0        0        0        0        0        0        0")
+                    .line("        TOTAL        0        0        0        0        0        0        0        0");
         }
-        return ok(out.toString());
+        return ok(out);
     }
 
     private ShellCommandHandler.ShellResult deviceConfigDump(ParsedArgs rest) {
         String namespace = rest.positional(0);
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String, String> entry : state.deviceConfig().entrySet()) {
+        DumpWriter out = new DumpWriter();
+        for (Map.Entry<String, String> entry : services.settings.allDeviceConfig().entrySet()) {
             String key = entry.getKey();
             int slash = key.indexOf('/');
             String ns = slash >= 0 ? key.substring(0, slash) : "";
             if (namespace != null && !namespace.equals(ns)) continue;
-            out.append(ns).append("/").append(slash >= 0 ? key.substring(slash + 1) : key)
-                    .append("=").append(entry.getValue()).append("\n");
+            out.field(ns + "/" + (slash >= 0 ? key.substring(slash + 1) : key), entry.getValue());
         }
-        return ok(out.toString());
+        return ok(out);
     }
 
-    private static ShellCommandHandler.ShellResult ok(String s) {
-        return ShellCommandHandler.ShellResult.ok(s);
+    private static int parseUserId(String value) {
+        if (value == null || value.isEmpty()) return 0;
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static ShellCommandHandler.ShellResult ok(DumpWriter writer) {
+        return ShellCommandHandler.ShellResult.ok(writer.text());
     }
 
     private static ShellCommandHandler.ShellResult error(String s) {

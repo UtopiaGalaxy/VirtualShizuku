@@ -35,7 +35,8 @@ public final class OptionParser {
         List<String> positionals = new ArrayList<>();
         Map<String, List<String>> values = new LinkedHashMap<>();
         Set<String> flags = new HashSet<>();
-        if (args == null) return new ParsedArgs(positionals, values, flags);
+        Set<String> seenOptions = new java.util.LinkedHashSet<>();
+        if (args == null) return new ParsedArgs(positionals, values, flags, seenOptions);
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if (arg == null) continue;
@@ -52,9 +53,11 @@ public final class OptionParser {
             if (arg.startsWith("--")) {
                 int eq = arg.indexOf('=');
                 if (eq > 2) {
+                    seenOptions.add(arg.substring(0, eq));
                     addValue(values, arg.substring(0, eq), arg.substring(eq + 1));
                     continue;
                 }
+                seenOptions.add(arg);
                 if (valueOptions.contains(arg)) {
                     String value = i + 1 < args.length && args[i + 1] != null
                             ? args[++i] : "";
@@ -66,6 +69,7 @@ public final class OptionParser {
             }
             for (int k = 1; k < arg.length(); k++) {
                 String option = "-" + arg.charAt(k);
+                seenOptions.add(option);
                 if (valueOptions.contains(option)) {
                     String rest = arg.substring(k + 1);
                     String value;
@@ -82,7 +86,7 @@ public final class OptionParser {
                 flags.add(option);
             }
         }
-        return new ParsedArgs(positionals, values, flags);
+        return new ParsedArgs(positionals, values, flags, seenOptions);
     }
 
     private static void addValue(Map<String, List<String>> values, String option, String value) {
