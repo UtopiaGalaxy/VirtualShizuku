@@ -129,6 +129,17 @@ public final class DebugCommandsTest {
         shell.setBatteryLevel(73);
         check("dumpsys battery",
                 shell.execute("x", "dumpsys battery").stdout.contains("level: 73"));
+        check("dumpsys battery golden output",
+                shell.execute("x", "dumpsys battery").stdout.equals(
+                        "Current Battery Service state:\n"
+                        + "  AC powered: true\n  USB powered: false\n"
+                        + "  Wireless powered: false\n  status: 2\n  health: 2\n"
+                        + "  present: true\n  level: 73\n  scale: 100\n"
+                        + "  voltage: 4000\n  temperature: 300\n"));
+        check("dumpsys alarm golden output",
+                shell.execute("x", "dumpsys alarm").stdout.equals(
+                        "Virtual alarm manager:\n  pending alarms: 0\n"
+                        + "  next wakeup: none\n"));
         shell.setProperty("ro.build.version.sdk", "29");
         check("getprop seeded",
                 shell.execute("x", "getprop ro.build.version.sdk").stdout.trim().equals("29"));
