@@ -1482,6 +1482,33 @@ public class BlackBoxCore extends ClientConfiguration {
             notificationChannel.setShowBadge(true);
             notificationChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(notificationChannel);
+
+            // Create the channels used by the long-lived foreground services
+            // here, before HookManager installs the notification proxy. The
+            // proxy only forwards channel creation for known virtual-app
+            // processes, so channels created later from :black or :vshizuku
+            // are never registered with the real system and startForeground
+            // fails with "invalid channel".
+            NotificationChannel daemonChannel = new NotificationChannel(
+                    DaemonService.CHANNEL_ID, "BlackBox Daemon Service",
+                    NotificationManager.IMPORTANCE_LOW);
+            daemonChannel.setDescription("Keeps BlackBox core services running");
+            daemonChannel.setShowBadge(false);
+            daemonChannel.setSound(null, null);
+            daemonChannel.enableVibration(false);
+            nm.createNotificationChannel(daemonChannel);
+
+            String virtualShizukuChannelId = BlackBoxCore.getContext().getPackageName()
+                    + ".virtualshizuku_service";
+            NotificationChannel virtualShizukuChannel = new NotificationChannel(
+                    virtualShizukuChannelId, "VirtualShizuku Service",
+                    NotificationManager.IMPORTANCE_LOW);
+            virtualShizukuChannel.setDescription(
+                    "Keeps VirtualShizuku cross-app automation available");
+            virtualShizukuChannel.setShowBadge(false);
+            virtualShizukuChannel.setSound(null, null);
+            virtualShizukuChannel.enableVibration(false);
+            nm.createNotificationChannel(virtualShizukuChannel);
         }
     }
 

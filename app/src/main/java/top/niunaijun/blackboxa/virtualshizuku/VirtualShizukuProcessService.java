@@ -2,8 +2,6 @@ package top.niunaijun.blackboxa.virtualshizuku;
 
 import android.app.Service;
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -54,8 +52,13 @@ import top.niunaijun.blackboxa.virtualshizuku.debug.RemoteDebugDeviceBridge;
 public class VirtualShizukuProcessService extends Service {
     private static final String TAG = "VirtualShizukuProc";
     public static final String SOCKET_NAME = "virtualshizuku-shell";
-    private static final String CHANNEL_ID = "virtualshizuku_service";
-    private static final String CHANNEL_NAME = "VirtualShizuku Service";
+    /**
+     * Created before Bcore notification hooks install by
+     * BlackBoxCore.initNotificationManager.
+     */
+    private static String channelId() {
+        return getPackageName() + ".virtualshizuku_service";
+    }
     private static final int NOTIFICATION_ID = 0x5653;
     public static final int TX_START_USER_SERVICE = 1;
     public static final int TX_DESTROY_USER_SERVICE = 2;
@@ -142,20 +145,8 @@ public class VirtualShizukuProcessService extends Service {
 
     private void startForegroundNotification() {
         try {
-            NotificationManager manager =
-                    (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (manager != null) {
-                    NotificationChannel channel = new NotificationChannel(
-                            CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
-                    channel.setDescription(
-                            "Keeps cross-app automation and VirtualShizuku commands available");
-                    channel.setShowBadge(false);
-                    channel.setSound(null, null);
-                    channel.enableVibration(false);
-                    manager.createNotificationChannel(channel);
-                }
-                Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
+                Notification.Builder builder = new Notification.Builder(this, channelId());
                 builder.setSmallIcon(android.R.drawable.ic_dialog_info)
                         .setContentTitle("VirtualShizuku")
                         .setContentText("Cross-app automation service is running")

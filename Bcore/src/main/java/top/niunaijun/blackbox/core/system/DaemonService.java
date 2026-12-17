@@ -1,8 +1,6 @@
 package top.niunaijun.blackbox.core.system;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -19,9 +17,8 @@ import top.niunaijun.blackbox.utils.compat.BuildCompat;
 public class DaemonService extends Service {
     public static final String TAG = "DaemonService";
     private static final int NOTIFY_ID = BlackBoxCore.getHostPkg().hashCode();
-    private static final String CHANNEL_ID = "blackbox_daemon_channel";
-    private static final String CHANNEL_NAME = "BlackBox Daemon Service";
-    private static final String CHANNEL_DESCRIPTION = "Keeps BlackBox core services running";
+    /** Created in BlackBoxCore.initNotificationManager before hooks install. */
+    public static final String CHANNEL_ID = "blackbox_daemon_channel";
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -32,11 +29,6 @@ public class DaemonService extends Service {
     public void onCreate() {
         super.onCreate();
         Log.d(TAG, "DaemonService onCreate");
-        
-        
-        if (BuildCompat.isOreo()) {
-            createNotificationChannel();
-        }
     }
 
     @Override
@@ -70,31 +62,6 @@ public class DaemonService extends Service {
     public void onDestroy() {
         Log.d(TAG, "DaemonService onDestroy");
         super.onDestroy();
-    }
-
-    
-    private void createNotificationChannel() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID,
-                    CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_LOW
-                );
-                channel.setDescription(CHANNEL_DESCRIPTION);
-                channel.setShowBadge(false);
-                channel.setSound(null, null);
-                channel.enableVibration(false);
-                
-                NotificationManager notificationManager = getSystemService(NotificationManager.class);
-                if (notificationManager != null) {
-                    notificationManager.createNotificationChannel(channel);
-                    Log.d(TAG, "Notification channel created successfully");
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to create notification channel: " + e.getMessage(), e);
-        }
     }
 
     
