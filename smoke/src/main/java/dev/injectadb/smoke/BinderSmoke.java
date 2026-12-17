@@ -54,6 +54,7 @@ public final class BinderSmoke {
             in.writeString("hello");
             in.writeInt(7);
             in.writeInt(1);
+            in.setDataPosition(0);
             Object[] args = AidlParcelCodec.readArguments(in, echo,
                     BinderSmoke.class.getClassLoader());
             if (!"hello".equals(args[0]) || !(args[1] instanceof Integer)
@@ -74,6 +75,7 @@ public final class BinderSmoke {
         Parcel argParcel = Parcel.obtain();
         try {
             argParcel.writeParcelable(argValue, 0);
+            argParcel.setDataPosition(0);
             Object[] arg = AidlParcelCodec.readArguments(argParcel, info,
                     BinderSmoke.class.getClassLoader());
             if (!(arg[0] instanceof PackageInfo)
