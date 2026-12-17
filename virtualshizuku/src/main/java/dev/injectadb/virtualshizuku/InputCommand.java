@@ -3,23 +3,24 @@ package dev.injectadb.virtualshizuku;
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 
-/** {@code input} routed through the policy-gated device bridge. */
-public final class InputCommand implements VirtualCommand {
-    private final VirtualShell.DeviceSink device;
-
+/** {@code input} subcommands routed through the policy-gated device bridge. */
+public final class InputCommand extends SchemaCommand {
     public InputCommand(VirtualShell.DeviceSink device) {
-        this.device = device;
+        super(buildSchema(device));
     }
 
-    @Override public String name() {
-        return "input";
+    private static CommandSchema buildSchema(VirtualShell.DeviceSink device) {
+        CommandSchema.Builder root = CommandSchema.builder("input")
+                .capability(Capability.INPUT_INJECTION)
+                .handle((ctx, args) -> input(device, ctx));
+        for (String sub : new String[]{"tap", "swipe", "keyevent", "text"}) {
+            root.node(sub).handle((ctx, args) -> input(device, ctx));
+        }
+        return root.build();
     }
 
-    @Override public Capability capability(CommandContext context) {
-        return Capability.INPUT_INJECTION;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
+    private static ShellCommandHandler.ShellResult input(VirtualShell.DeviceSink device,
+                                                          CommandContext context) {
         return device != null ? device.input(context.pkg, context.args)
                 : new ShellCommandHandler.ShellResult(127, "",
                         "Unsupported in VirtualShizuku yet: input\n");

@@ -10,133 +10,101 @@ import java.util.List;
 import java.util.Map;
 
 /** Generic {@code dumpsys <service>}: one dispatcher, DumpWriter reports. */
-public final class DumpsysCommand implements VirtualCommand {
-    private final VirtualSystemServices services;
-    private final VirtualDeviceState state;
-
+public final class DumpsysCommand extends SchemaCommand {
     public DumpsysCommand(VirtualSystemServices services, VirtualDeviceState state) {
-        this.services = services;
-        this.state = state;
+        super(buildSchema(services, state));
     }
 
-    @Override public String name() {
-        return "dumpsys";
-    }
-
-    @Override public Capability capability(CommandContext context) {
-        return Capability.SHELL_COMMANDS;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema buildSchema(VirtualSystemServices services,
+                                              VirtualDeviceState state) {
+        CommandSchema.Builder root = CommandSchema.builder("dumpsys")
+                .capability(Capability.SHELL_COMMANDS)
                 .value("-t", "--user", "--display")
                 .flag("--proto", "-p", "-a", "-c", "-h", "--help", "-l", "--list",
                         "--skip-services", "--show")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        if (parsed.has("-l") || parsed.has("--list")) {
-            return ok(new DumpWriter()
-                    .line("package").line("activity").line("window").line("display")
-                    .line("power").line("battery").line("settings").line("appops")
-                    .line("meminfo").line("user").line("services").line("connectivity")
-                    .line("wifi").line("bluetooth_manager").line("nfc")
-                    .line("telephony.registry").line("notification").line("clipboard")
-                    .line("input").line("alarm").line("jobscheduler"));
-        }
-        if (parsed.has("-h") || parsed.has("--help") || pos.isEmpty()) {
-            return error("dumpsys: usage dumpsys <service> [args]\n");
-        }
-        String service = pos.get(0);
-        ParsedArgs rest = parsed.dropPositionals(1);
-        int userId = parseUserId(parsed.value("--user"));
-        switch (service) {
-            case "battery":
-            case "power":
-            case "batterystats":
-                return battery();
-            case "activity":
-            case "activity_task":
-                return activity(context.pkg, rest);
-            case "package":
-                return packageDump(context.pkg, rest);
-            case "display":
-            case "window":
-                return display(context.pkg, service);
-            case "settings":
-                return settingsDump(rest, userId);
-            case "appops":
-                return appOps(context.pkg, rest);
-            case "meminfo":
-                return meminfo(rest);
-            case "user":
-                return ok(new DumpWriter()
-                        .line("Current user: " + services.activities.currentUserId())
-                        .line("UserInfo{0:Owner:13}"));
-            case "services":
-                return ok(new DumpWriter()
-                        .heading("VirtualShizuku service list:")
-                        .line("  package").line("  activity").line("  appops")
-                        .line("  settings").line("  window").line("  display")
-                        .line("  power").line("  input"));
-            case "connectivity":
-                return ok(new DumpWriter()
-                        .heading("Virtual network state: "
-                                + (services.device.airplaneMode() ? "airplane-mode" : "connected"))
-                        .property("", "Airplane mode", services.device.airplaneMode())
-                        .property("", "Mobile data", services.device.dataEnabled())
-                        .property("", "Active default network",
-                                services.device.dataEnabled() ? "1" : "none"));
-            case "wifi":
-                return ok(new DumpWriter()
-                        .heading("Virtual Wi-Fi state: "
-                                + (services.device.wifiEnabled() ? "enabled" : "disabled")));
-            case "bluetooth_manager":
-                return ok(new DumpWriter()
-                        .heading("Virtual Bluetooth state: "
-                                + (services.device.bluetoothEnabled() ? "enabled" : "disabled")));
-            case "nfc":
-                return ok(new DumpWriter()
-                        .heading("Virtual NFC state: "
-                                + (services.device.nfcEnabled() ? "enabled" : "disabled")));
-            case "telephony.registry":
-                return ok(new DumpWriter().field("Virtual telephony registry: airplaneMode",
-                        services.device.airplaneMode()));
-            case "notification":
-                return ok(new DumpWriter().heading("Virtual notification service: no notifications"));
-            case "clipboard":
-                return ok(new DumpWriter()
-                        .heading("Virtual clipboard service: isolated per package"));
-            case "input":
-                return ok(new DumpWriter()
-                        .heading("Virtual input service")
-                        .field("  displayWidth",
-                                services.display.effectiveSize().split("x")[0]));
-            case "lock_settings":
-                return ok(new DumpWriter().field("lockscreenDisabled",
-                        state.lockscreenDisabled()));
-            case "device_config":
-                return deviceConfigDump(rest);
-            case "cpuinfo":
-                return ok(new DumpWriter().line("processor\t: virtual ("
-                        + services.device.property("ro.product.model", "") + ")"));
-            case "SurfaceFlinger":
-                return ok(new DumpWriter().heading("Virtual display size: "
-                        + services.display.effectiveSize()));
-            case "alarm":
-                return ok(new DumpWriter()
-                        .heading("Virtual alarm manager:")
-                        .line("  pending alarms: 0").line("  next wakeup: none"));
-            case "jobscheduler":
-                return ok(new DumpWriter()
-                        .heading("Virtual job scheduler:")
-                        .line("  registered jobs: 0").line("  active jobs: 0"));
-            default:
-                return new ShellCommandHandler.ShellResult(127, "",
-                        "Can't find service: " + service + "\n");
-        }
+                .handle((ctx, args) -> {
+                    if (args.has("-l") || args.has("--list")) return listServices();
+                    if (args.has("-h") || args.has("--help")
+                            || args.positional(0) == null) {
+                        return error("dumpsys: usage dumpsys <service> [args]\n");
+                    }
+                    return new ShellCommandHandler.ShellResult(127, "",
+                            "Can't find service: " + args.positional(0) + "\n");
+                });
+        root.node("battery").handle((ctx, args) -> battery(services));
+        root.node("power").handle((ctx, args) -> battery(services));
+        root.node("batterystats").handle((ctx, args) -> battery(services));
+        root.node("activity").handle((ctx, args) -> activity(services, ctx.pkg, args));
+        root.node("activity_task").handle((ctx, args) -> activity(services, ctx.pkg, args));
+        root.node("package").handle((ctx, args) -> packageDump(services, ctx.pkg, args));
+        root.node("display").handle((ctx, args) -> display(services, ctx.pkg, "display"));
+        root.node("window").handle((ctx, args) -> display(services, ctx.pkg, "window"));
+        root.node("settings").handle((ctx, args) ->
+                settingsDump(services, args, args.userId()));
+        root.node("appops").handle((ctx, args) -> appOps(services, ctx.pkg, args));
+        root.node("meminfo").handle((ctx, args) -> meminfo(services, args));
+        root.node("user").handle((ctx, args) -> ok(new DumpWriter()
+                .line("Current user: " + services.activities.currentUserId())
+                .line("UserInfo{0:Owner:13}")));
+        root.node("services").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("VirtualShizuku service list:")
+                .line("  package").line("  activity").line("  appops")
+                .line("  settings").line("  window").line("  display")
+                .line("  power").line("  input")));
+        root.node("connectivity").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual network state: "
+                        + (services.device.airplaneMode() ? "airplane-mode" : "connected"))
+                .property("", "Airplane mode", services.device.airplaneMode())
+                .property("", "Mobile data", services.device.dataEnabled())
+                .property("", "Active default network",
+                        services.device.dataEnabled() ? "1" : "none")));
+        root.node("wifi").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual Wi-Fi state: "
+                        + (services.device.wifiEnabled() ? "enabled" : "disabled"))));
+        root.node("bluetooth_manager").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual Bluetooth state: "
+                        + (services.device.bluetoothEnabled() ? "enabled" : "disabled"))));
+        root.node("nfc").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual NFC state: "
+                        + (services.device.nfcEnabled() ? "enabled" : "disabled"))));
+        root.node("telephony.registry").handle((ctx, args) -> ok(new DumpWriter()
+                .field("Virtual telephony registry: airplaneMode",
+                        services.device.airplaneMode())));
+        root.node("notification").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual notification service: no notifications")));
+        root.node("clipboard").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual clipboard service: isolated per package")));
+        root.node("input").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual input service")
+                .field("  displayWidth", services.display.effectiveSize().split("x")[0])));
+        root.node("lock_settings").handle((ctx, args) -> ok(new DumpWriter()
+                .field("lockscreenDisabled", state.lockscreenDisabled())));
+        root.node("device_config").handle((ctx, args) -> deviceConfigDump(services, args));
+        root.node("cpuinfo").handle((ctx, args) -> ok(new DumpWriter()
+                .line("processor\t: virtual ("
+                        + services.device.property("ro.product.model", "") + ")")));
+        root.node("SurfaceFlinger").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual display size: " + services.display.effectiveSize())));
+        root.node("alarm").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual alarm manager:")
+                .line("  pending alarms: 0").line("  next wakeup: none")));
+        root.node("jobscheduler").handle((ctx, args) -> ok(new DumpWriter()
+                .heading("Virtual job scheduler:")
+                .line("  registered jobs: 0").line("  active jobs: 0")));
+        return root.build();
     }
 
-    private ShellCommandHandler.ShellResult battery() {
+    private static ShellCommandHandler.ShellResult listServices() {
+        return ok(new DumpWriter()
+                .line("package").line("activity").line("window").line("display")
+                .line("power").line("battery").line("settings").line("appops")
+                .line("meminfo").line("user").line("services").line("connectivity")
+                .line("wifi").line("bluetooth_manager").line("nfc")
+                .line("telephony.registry").line("notification").line("clipboard")
+                .line("input").line("alarm").line("jobscheduler"));
+    }
+
+    private static ShellCommandHandler.ShellResult battery(VirtualSystemServices services) {
         return ok(new DumpWriter()
                 .heading("Current Battery Service state:")
                 .line("  AC powered: true")
@@ -151,7 +119,7 @@ public final class DumpsysCommand implements VirtualCommand {
                 .line("  temperature: 300"));
     }
 
-    private ShellCommandHandler.ShellResult activity(String requestingPackage, ParsedArgs rest) {
+    private static ShellCommandHandler.ShellResult activity(VirtualSystemServices services, String requestingPackage, ParsedArgs rest) {
         String sub = rest.positional(0);
         if ("services".equals(sub)) {
             DumpWriter out = new DumpWriter()
@@ -199,7 +167,7 @@ public final class DumpsysCommand implements VirtualCommand {
                 .field("mResumedActivity", top == null ? "null" : top));
     }
 
-    private ShellCommandHandler.ShellResult packageDump(String requestingPackage, ParsedArgs rest) {
+    private static ShellCommandHandler.ShellResult packageDump(VirtualSystemServices services, String requestingPackage, ParsedArgs rest) {
         String target = rest.positional(0);
         if (target == null) {
             DumpWriter out = new DumpWriter();
@@ -219,7 +187,7 @@ public final class DumpsysCommand implements VirtualCommand {
                 .field("  codePath", path));
     }
 
-    private ShellCommandHandler.ShellResult display(String requestingPackage, String service) {
+    private static ShellCommandHandler.ShellResult display(VirtualSystemServices services, String requestingPackage, String service) {
         String top = services.activities.topPackage();
         if ("window".equals(service)) {
             return ok(new DumpWriter()
@@ -244,7 +212,7 @@ public final class DumpsysCommand implements VirtualCommand {
         return ok(out);
     }
 
-    private ShellCommandHandler.ShellResult settingsDump(ParsedArgs rest, int userId) {
+    private static ShellCommandHandler.ShellResult settingsDump(VirtualSystemServices services, ParsedArgs rest, int userId) {
         String namespace = rest.positional(0);
         DumpWriter out = new DumpWriter();
         for (Map.Entry<String, String> entry : services.settings.all().entrySet()) {
@@ -257,13 +225,13 @@ public final class DumpsysCommand implements VirtualCommand {
         return ok(out);
     }
 
-    private ShellCommandHandler.ShellResult appOps(String requestingPackage, ParsedArgs rest) {
+    private static ShellCommandHandler.ShellResult appOps(VirtualSystemServices services, String requestingPackage, ParsedArgs rest) {
         String target = rest.positional(0);
         if (target == null) return ok(new DumpWriter().heading("No operations."));
         return ok(new DumpWriter().raw(services.appOps.get(requestingPackage, target)));
     }
 
-    private ShellCommandHandler.ShellResult meminfo(ParsedArgs rest) {
+    private static ShellCommandHandler.ShellResult meminfo(VirtualSystemServices services, ParsedArgs rest) {
         String target = rest.positional(0);
         DumpWriter out = new DumpWriter();
         for (String process : services.activities.runningProcesses()) {
@@ -282,7 +250,7 @@ public final class DumpsysCommand implements VirtualCommand {
         return ok(out);
     }
 
-    private ShellCommandHandler.ShellResult deviceConfigDump(ParsedArgs rest) {
+    private static ShellCommandHandler.ShellResult deviceConfigDump(VirtualSystemServices services, ParsedArgs rest) {
         String namespace = rest.positional(0);
         DumpWriter out = new DumpWriter();
         for (Map.Entry<String, String> entry : services.settings.allDeviceConfig().entrySet()) {

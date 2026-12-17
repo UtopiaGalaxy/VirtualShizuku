@@ -8,10 +8,10 @@ import dev.injectadb.api.ShellCommandHandler;
  * register subcommand nodes and service calls; the schema owns option
  * validation and unknown-subcommand errors.
  */
-public abstract class SchemaCommand implements VirtualCommand {
+public class SchemaCommand implements VirtualCommand {
     private final CommandSchema schema;
 
-    protected SchemaCommand(CommandSchema schema) {
+    public SchemaCommand(CommandSchema schema) {
         this.schema = schema;
     }
 

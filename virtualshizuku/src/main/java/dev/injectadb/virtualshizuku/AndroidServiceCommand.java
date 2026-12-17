@@ -4,56 +4,110 @@ import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * Read-mostly virtual implementations of {@code cmd <service>} namespaces
- * that are commonly used by automation apps. State is shared with the other
- * shell commands; unsupported mutating operations fail explicitly.
+ * Factory for schema-routed virtual {@code cmd <service>} namespaces.
+ * State is shared with the other shell commands; unsupported mutating
+ * operations fail explicitly.
  */
-public final class AndroidServiceCommand implements VirtualCommand {
-    private final VirtualSystemServices services;
+public final class AndroidServiceCommand {
+    private AndroidServiceCommand() {}
 
-    public AndroidServiceCommand(VirtualSystemServices services) {
-        this.services = services;
+    public static List<VirtualCommand> create(VirtualSystemServices services) {
+        return Arrays.asList(
+                command(window(services)),
+                command(display(services)),
+                command(user(services)),
+                command(connectivity(services)),
+                command(notification(services)),
+                command(power(services)),
+                command(bluetooth(services)));
     }
 
-    @Override public String name() {
-        return "window";
+    private static VirtualCommand command(CommandSchema schema) {
+        return new SchemaCommand(schema);
     }
 
-    @Override public Capability capability(CommandContext context) {
-        return Capability.SHELL_COMMANDS;
-    }
-
-    @Override public ShellCommandHandler.ShellResult execute(CommandContext context) {
-        String service = context.command;
-        ParsedArgs parsed = new OptionParser()
+    private static CommandSchema root(String name) {
+        return CommandSchema.builder(name)
+                .capability(Capability.SHELL_COMMANDS)
                 .value("--user", "--display", "--mode", "--reason")
                 .flag("-h", "--help")
-                .parse(context.args);
-        List<String> pos = parsed.positionals();
-        switch (service) {
-            case "window":
-                return window(pos);
-            case "display":
-                return display();
-            case "user":
-                return user(pos);
-            case "connectivity":
-                return connectivity(pos);
-            case "notification":
-                return notification(pos);
-            case "power":
-                return power(pos);
-            case "bluetooth_manager":
-                return bluetooth(pos);
-            default:
-                return unsupported("cmd " + service);
-        }
+                .build();
     }
 
-    private ShellCommandHandler.ShellResult window(List<String> pos) {
+    private static CommandSchema window(VirtualSystemServices services) {
+        CommandSchema.Builder root = CommandSchema.builder("window")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> window(services, args.positionals()));
+        return root.build();
+    }
+
+    private static CommandSchema display(VirtualSystemServices services) {
+        return CommandSchema.builder("display")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> ok("DISPLAY MANAGER (virtual)\n"
+                        + "  mDisplayId=0\n"
+                        + "  Physical size: " + services.display.physicalSize() + "\n"
+                        + "  Physical density: " + services.display.physicalDensity() + "\n"
+                        + "  Override size: " + services.display.overrideSize() + "\n"
+                        + "  Override density: " + services.display.overrideDensity() + "\n"))
+                .build();
+    }
+
+    private static CommandSchema user(VirtualSystemServices services) {
+        return CommandSchema.builder("user")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> user(services, args.positionals()))
+                .build();
+    }
+
+    private static CommandSchema connectivity(VirtualSystemServices services) {
+        return CommandSchema.builder("connectivity")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> connectivity(services, args.positionals()))
+                .build();
+    }
+
+    private static CommandSchema notification(VirtualSystemServices services) {
+        return CommandSchema.builder("notification")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> notification(args.positionals()))
+                .build();
+    }
+
+    private static CommandSchema power(VirtualSystemServices services) {
+        return CommandSchema.builder("power")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> power(services, args.positionals()))
+                .build();
+    }
+
+    private static CommandSchema bluetooth(VirtualSystemServices services) {
+        return CommandSchema.builder("bluetooth_manager")
+                .capability(Capability.SHELL_COMMANDS)
+                .value("--user", "--display", "--mode", "--reason")
+                .flag("-h", "--help")
+                .handle((ctx, args) -> bluetooth(services, args.positionals()))
+                .build();
+    }
+
+    private static ShellCommandHandler.ShellResult window(VirtualSystemServices services,
+                                                          List<String> pos) {
         if (pos.isEmpty()) return error("cmd window: missing subcommand\n");
         String sub = pos.get(0);
         if ("size".equals(sub)) {
@@ -97,30 +151,19 @@ public final class AndroidServiceCommand implements VirtualCommand {
         return unsupported("cmd window " + sub);
     }
 
-    private ShellCommandHandler.ShellResult display() {
-        return ok("DISPLAY MANAGER (virtual)\n"
-                + "  mDisplayId=0\n"
-                + "  Physical size: " + services.display.physicalSize() + "\n"
-                + "  Physical density: " + services.display.physicalDensity() + "\n"
-                + "  Override size: " + services.display.overrideSize() + "\n"
-                + "  Override density: " + services.display.overrideDensity() + "\n");
-    }
-
-    private ShellCommandHandler.ShellResult user(List<String> pos) {
+    private static ShellCommandHandler.ShellResult user(VirtualSystemServices services,
+                                                        List<String> pos) {
         String sub = pos.isEmpty() ? "current" : pos.get(0);
-        if ("list".equals(sub)) {
-            return ok("Users:\n  UserInfo{0:Owner:13} c13\n");
-        }
+        if ("list".equals(sub)) return ok("Users:\n  UserInfo{0:Owner:13} c13\n");
         if ("current".equals(sub) || "get-current-user".equals(sub)) {
             return ok("Current user: " + services.activities.currentUserId() + "\n");
         }
-        if ("get-user-info".equals(sub)) {
-            return ok("UserInfo{0:Owner:13} c13\n");
-        }
+        if ("get-user-info".equals(sub)) return ok("UserInfo{0:Owner:13} c13\n");
         return unsupported("cmd user " + sub);
     }
 
-    private ShellCommandHandler.ShellResult connectivity(List<String> pos) {
+    private static ShellCommandHandler.ShellResult connectivity(VirtualSystemServices services,
+                                                               List<String> pos) {
         String sub = pos.isEmpty() ? "airplane-mode" : pos.get(0);
         if ("airplane-mode".equals(sub)) {
             if (pos.size() > 1) {
@@ -139,13 +182,14 @@ public final class AndroidServiceCommand implements VirtualCommand {
         return unsupported("cmd connectivity " + sub);
     }
 
-    private ShellCommandHandler.ShellResult notification(List<String> pos) {
+    private static ShellCommandHandler.ShellResult notification(List<String> pos) {
         String sub = pos.isEmpty() ? "list" : pos.get(0);
         if ("list".equals(sub)) return ok("No notifications.\n");
         return unsupported("cmd notification " + sub);
     }
 
-    private ShellCommandHandler.ShellResult power(List<String> pos) {
+    private static ShellCommandHandler.ShellResult power(VirtualSystemServices services,
+                                                        List<String> pos) {
         String sub = pos.isEmpty() ? "get-mode" : pos.get(0);
         switch (sub) {
             case "wakeup":
@@ -166,7 +210,8 @@ public final class AndroidServiceCommand implements VirtualCommand {
         }
     }
 
-    private ShellCommandHandler.ShellResult bluetooth(List<String> pos) {
+    private static ShellCommandHandler.ShellResult bluetooth(VirtualSystemServices services,
+                                                            List<String> pos) {
         String sub = pos.isEmpty() ? "status" : pos.get(0);
         if ("enable".equals(sub)) {
             services.device.setBluetoothEnabled(true);

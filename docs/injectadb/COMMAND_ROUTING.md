@@ -77,10 +77,16 @@ dedicated process builds the shim list from
 
 The schema-routed families currently are: `pm`, `am`, `settings`, `appops`,
 `content`, `device_config`, `locksettings`, `ime`, `logcat`, `dpm`,
-`screencap`, `uiautomator`. `dumpsys`, `cmd`, the system aliases
-(`id`/`wm`/`getprop`/`svc`), `input` and file-utility commands still use
-their existing `VirtualCommand` paths or direct dispatch and are the
-remaining migration targets.
+`screencap`, `uiautomator`, `dumpsys`, `input`, the system commands
+(`id`, `whoami`, `pwd`, `echo`, `wm`, `getprop`, `setprop`, `service`, `svc`),
+and the virtual Android service namespaces (`window`, `display`, `user`,
+`connectivity`, `notification`, `power`, `bluetooth_manager`).
+
+`cmd` stays a dynamic service dispatcher because its service namespace is
+runtime-selectable; each registered service still reuses the schema-routed
+handler above. File utilities in `VirtualFileCommands` remain on the legacy
+direct dispatch path for now (they already share the container resolver and
+history-preserving argument handling).
 
 ## Adding coverage
 

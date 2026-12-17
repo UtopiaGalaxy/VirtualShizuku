@@ -246,6 +246,14 @@ public final class DebugCommandsTest {
                 shell.execute("x", "pm path -f com.example.a").exitCode != 0
                         && shell.execute("x", "pm path -f com.example.a").stderr
                         .contains("Unknown option: -f"));
+        check("dumpsys schema rejects unknown option",
+                shell.execute("x", "dumpsys package --bogus com.example.a").exitCode != 0
+                        && shell.execute("x", "dumpsys package --bogus com.example.a").stderr
+                        .contains("Unknown option: --bogus"));
+        check("system schema rejects unknown option",
+                shell.execute("x", "wm size --bogus").exitCode != 0
+                        && shell.execute("x", "wm size --bogus").stderr
+                        .contains("Unknown option: --bogus"));
 
         VirtualShell.DeviceSink device = new VirtualShell.DeviceSink() {
             public dev.injectadb.api.ShellCommandHandler.ShellResult input(String[] a) {
