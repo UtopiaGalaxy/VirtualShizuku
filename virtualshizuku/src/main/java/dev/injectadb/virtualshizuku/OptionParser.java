@@ -20,6 +20,7 @@ import java.util.Set;
 public final class OptionParser {
     private final Set<String> valueOptions = new HashSet<>();
     private final Set<String> flagOptions = new HashSet<>();
+    private boolean strict;
 
     public OptionParser value(String... names) {
         for (String name : names) if (name != null) valueOptions.add(name);
@@ -31,11 +32,18 @@ public final class OptionParser {
         return this;
     }
 
+    /** Report undeclared options in {@link ParsedArgs#unknownOptions()}. */
+    public OptionParser strict() {
+        strict = true;
+        return this;
+    }
+
     public ParsedArgs parse(String[] args) {
         List<String> positionals = new ArrayList<>();
         Map<String, List<String>> values = new LinkedHashMap<>();
         Set<String> flags = new HashSet<>();
-        if (args == null) return new ParsedArgs(positionals, values, flags);
+        List<String> unknown = new ArrayList<>();
+        if (args == null) return new ParsedArgs(positionals, values, flags, unknown);
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if (arg == null) continue;
@@ -52,7 +60,10 @@ public final class OptionParser {
             if (arg.startsWith("--")) {
                 int eq = arg.indexOf('=');
                 if (eq > 2) {
-                    addValue(values, arg.substring(0, eq), arg.substring(eq + 1));
+                    String name = arg.substring(0, eq);
+                    if (strict && !valueOptions.contains(name)
+                            && !flagOptions.contains(name)) unknown.add(name);
+                    addValue(values, name, arg.substring(eq + 1));
                     continue;
                 }
                 if (valueOptions.contains(arg)) {
@@ -60,6 +71,7 @@ public final class OptionParser {
                             ? args[++i] : "";
                     addValue(values, arg, value);
                 } else {
+                    if (strict && !flagOptions.contains(arg)) unknown.add(arg);
                     flags.add(arg);
                 }
                 continue;
@@ -79,10 +91,11 @@ public final class OptionParser {
                     addValue(values, option, value);
                     break;
                 }
+                if (strict && !flagOptions.contains(option)) unknown.add(option);
                 flags.add(option);
             }
         }
-        return new ParsedArgs(positionals, values, flags);
+        return new ParsedArgs(positionals, values, flags, unknown);
     }
 
     private static void addValue(Map<String, List<String>> values, String option, String value) {
