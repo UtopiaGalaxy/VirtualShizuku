@@ -56,7 +56,7 @@ public class VirtualShizukuProcessService extends Service {
      * Created before Bcore notification hooks install by
      * BlackBoxCore.initNotificationManager.
      */
-    private static String channelId() {
+    private String channelId() {
         return getPackageName() + ".virtualshizuku_service";
     }
     private static final int NOTIFICATION_ID = 0x5653;
