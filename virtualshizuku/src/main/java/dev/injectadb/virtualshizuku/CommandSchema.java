@@ -189,7 +189,8 @@ public final class CommandSchema {
         for (String option : parsed.seenOptions()) {
             if (!allowed.contains(option)) {
                 return ShellCommandHandler.ShellResult.error(
-                        "Unknown option for " + commandPath(path) + ": " + option + "\n");
+                        "Error: Unknown option: " + option + "\n"
+                                + "usage: " + commandPath(path) + " [options]\n");
             }
         }
         if (node.handler == null) {

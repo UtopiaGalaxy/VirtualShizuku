@@ -54,6 +54,18 @@ public final class VirtualShellTest {
         check("pm list", shell.execute("x", "pm list packages").stdout.contains("package:com.example.a"));
         check("pm disable freezes", shell.execute("x", "pm disable com.example.b").exitCode == 0 && frozen.contains("com.example.b"));
         check("pm path missing", shell.execute("x", "pm path com.nope").exitCode != 0);
+        check("pm unknown long option rejected",
+                shell.execute("x", "pm list --bogus packages").exitCode == 1
+                        && shell.execute("x", "pm list --bogus packages").stderr
+                                .contains("Unknown option: --bogus"));
+        check("pm unknown short option rejected",
+                shell.execute("x", "pm list -z packages").exitCode == 1);
+        check("pm central --user still accepted",
+                shell.execute("x", "pm list --user 0 packages").exitCode == 0);
+        check("pm dump unknown option rejected",
+                shell.execute("x", "pm dump --bogus com.example.a").exitCode == 1
+                        && shell.execute("x", "pm dump --bogus com.example.a").stderr
+                                .contains("Unknown option: --bogus"));
         check("pm path uses container path",
                 shell.execute("x", "pm path com.example.a").stdout
                         .contains("/container/data/user/0/com.example.a/base.apk"));

@@ -10,6 +10,7 @@ import dev.injectadb.api.VirtualDiagnostics;
 import dev.injectadb.virtualshizuku.android.binder.AidlParcelCodec;
 import dev.injectadb.virtualshizuku.android.binder.AidlTransactionTable;
 import dev.injectadb.virtualshizuku.router.RemoteTransactRouter;
+import dev.injectadb.virtualshizuku.service.VirtualPackageService;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -31,6 +32,14 @@ import java.util.Map;
 public final class VirtualProxyTransactHandler implements RemoteTransactRouter.Handler {
     private static final String PACKAGE_MANAGER_CLASS =
             "top.niunaijun.blackbox.fake.service.IPackageManagerProxy";
+    private static final String APP_OPS_CLASS =
+            "top.niunaijun.blackbox.fake.service.IAppOpsManagerProxy";
+    // PackageManager.COMPONENT_ENABLED_STATE_* values.
+    private static final int STATE_DEFAULT = 0;
+    private static final int STATE_ENABLED = 1;
+    private static final int STATE_DISABLED = 2;
+    private static final int STATE_DISABLED_USER = 3;
+    private static final int STATE_DISABLED_UNTIL_USED = 4;
     private static final String METHOD_HOOK_CLASS =
             "top.niunaijun.blackbox.fake.hook.MethodHook";
 
@@ -55,9 +64,32 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
                 "getPackagesForUid"}) {
             packageMethods.put(method, Capability.PACKAGE_VISIBILITY);
         }
+        // Freeze write path is served directly by VirtualPackageService
+        // (see handleFreeze), not by a Bcore hook: the only Bcore hook for
+        // setApplicationEnabledSetting is a Xiaomi bypass that is disabled
+        // elsewhere, and widening hasEnabledHook would forward to the real
+        // package manager with host identity.
+        packageMethods.put("setApplicationEnabledSetting", Capability.PACKAGE_FREEZE);
+        packageMethods.put("getApplicationEnabledSetting", Capability.PACKAGE_VISIBILITY);
         configs.put(RemoteTransactRouter.Descriptors.PACKAGE_MANAGER,
                 new Config(PACKAGE_MANAGER_CLASS, packageMethods));
+        // AppOps: read-only checks only. noteOperation has side effects and
+        // setMode has no Bcore hook; both stay denied until they get a
+        // direct VirtualAppOpsService path with its own audit.
+        Map<String, Capability> appOpsMethods = new LinkedHashMap<>();
+        for (String method : new String[]{
+                "checkPackage", "checkOperation", "checkOpNoThrow"}) {
+            appOpsMethods.put(method, Capability.APP_OPS_READ);
+        }
+        configs.put(RemoteTransactRouter.Descriptors.APP_OPS,
+                new Config(APP_OPS_CLASS, appOpsMethods));
         CONFIGS = Collections.unmodifiableMap(configs);
+    }
+
+    private final VirtualPackageService packages;
+
+    public VirtualProxyTransactHandler(VirtualPackageService packages) {
+        this.packages = packages;
     }
 
     @Override
@@ -108,6 +140,11 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
             return false;
         }
         Method method = entry.method;
+        if (RemoteTransactRouter.Descriptors.PACKAGE_MANAGER.equals(descriptor)
+                && ("setApplicationEnabledSetting".equals(entry.methodName)
+                || "getApplicationEnabledSetting".equals(entry.methodName))) {
+            return handleFreeze(requestingPackage, descriptor, entry, data, reply);
+        }
         if (!AidlParcelCodec.supports(method)) {
             log("reject unsupported signature method=" + entry.methodName);
             return false;
@@ -154,6 +191,85 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
             return true;
         } catch (Throwable e) {
             log("codec failed method=" + entry.methodName
+                    + " error=" + e.getClass().getName());
+            return false;
+        } finally {
+            output.recycle();
+        }
+    }
+
+    /**
+     * Direct VirtualPackageService freeze path. Rejects system packages and
+     * unknown packages instead of faking success; state is the virtual
+     * container state, shared with the pm command path.
+     */
+    private boolean handleFreeze(String requestingPackage, String descriptor,
+                                 AidlTransactionTable.Entry entry,
+                                 Object data, Object reply) {
+        if (packages == null) return false;
+        Parcel input = (Parcel) data;
+        Parcel output = Parcel.obtain();
+        try {
+            input.enforceInterface(descriptor);
+            Object[] args = AidlParcelCodec.readArguments(input, entry.method,
+                    VirtualProxyTransactHandler.class.getClassLoader());
+            String target = args.length > 0 && args[0] instanceof String
+                    ? (String) args[0] : null;
+            if (target == null || target.isEmpty()) return false;
+            VirtualPackageService.Entry pkg = packages.entry(requestingPackage, target);
+            if (pkg == null) {
+                AidlParcelCodec.writeException(output,
+                        new IllegalArgumentException("Unknown package: " + target));
+                append(reply, output);
+                return true;
+            }
+            if ("getApplicationEnabledSetting".equals(entry.methodName)) {
+                int state = packages.isEnabled(target)
+                        ? STATE_ENABLED : STATE_DISABLED_USER;
+                AidlParcelCodec.writeReply(output, entry.method, state);
+                append(reply, output);
+                log("handled freeze-get target=" + target + " state=" + state);
+                return true;
+            }
+            if (pkg.system) {
+                AidlParcelCodec.writeException(output, new SecurityException(
+                        "Cannot freeze system package: " + target));
+                append(reply, output);
+                log("reject freeze system target=" + target);
+                return true;
+            }
+            int newState = args.length > 1 && args[1] instanceof Integer
+                    ? (Integer) args[1] : STATE_DEFAULT;
+            boolean enabled;
+            switch (newState) {
+                case STATE_DEFAULT:
+                case STATE_ENABLED:
+                    enabled = true;
+                    break;
+                case STATE_DISABLED:
+                case STATE_DISABLED_USER:
+                case STATE_DISABLED_UNTIL_USED:
+                    enabled = false;
+                    break;
+                default:
+                    AidlParcelCodec.writeException(output,
+                            new IllegalArgumentException("Bad enabled state: " + newState));
+                    append(reply, output);
+                    return true;
+            }
+            if (!packages.setEnabled(requestingPackage, target, enabled)) {
+                AidlParcelCodec.writeException(output, new SecurityException(
+                        "Freeze rejected for: " + target));
+                append(reply, output);
+                log("reject freeze target=" + target + " enabled=" + enabled);
+                return true;
+            }
+            AidlParcelCodec.writeReply(output, entry.method, null);
+            append(reply, output);
+            log("handled freeze target=" + target + " enabled=" + enabled);
+            return true;
+        } catch (Throwable e) {
+            log("freeze failed method=" + entry.methodName
                     + " error=" + e.getClass().getName());
             return false;
         } finally {
