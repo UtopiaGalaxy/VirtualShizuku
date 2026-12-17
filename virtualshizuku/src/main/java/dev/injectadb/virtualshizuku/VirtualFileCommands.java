@@ -1,5 +1,6 @@
 package dev.injectadb.virtualshizuku;
 
+import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.virtualshizuku.service.VirtualActivityService;
 import dev.injectadb.virtualshizuku.service.VirtualFileService;
@@ -36,6 +37,64 @@ final class VirtualFileCommands {
     VirtualFileCommands(VirtualFileService files, VirtualActivityService activities) {
         this.files = files;
         this.activities = activities;
+    }
+
+    /** Command-schema registrations for all legacy file utility handlers. */
+    List<VirtualCommand> commands() {
+        List<VirtualCommand> result = new ArrayList<>();
+        add(result, "ls", null, new String[]{"-l", "-a"});
+        add(result, "cat", null, null);
+        add(result, "stat", null, null);
+        add(result, "mkdir", null, new String[]{"-p"});
+        add(result, "rm", null, new String[]{"-r", "-R", "-f"});
+        add(result, "rmdir", null, null);
+        add(result, "mv", null, null);
+        add(result, "cp", null, new String[]{"-r", "-R"});
+        add(result, "chmod", null, new String[]{"-R"});
+        add(result, "readlink", null, null);
+        add(result, "realpath", null, null);
+        add(result, "find", new String[]{"-name"}, null);
+        add(result, "grep",
+                new String[]{"-m", "--max-count", "-e", "-A", "-B", "-C"},
+                new String[]{"-n", "-i", "-v", "-q", "-c", "-o", "-E", "-F"});
+        String[] digits = new String[10];
+        for (int i = 0; i < digits.length; i++) digits[i] = "-" + i;
+        add(result, "head", new String[]{"-n", "-c"}, digits);
+        add(result, "tail", new String[]{"-n", "-c"}, digits);
+        add(result, "wc", null, new String[]{"-l", "-w", "-c"});
+        add(result, "df", null, null);
+        add(result, "du", null, null);
+        add(result, "ps", null, new String[]{"-A", "-e", "-f", "-T", "-x", "-a"});
+        add(result, "pidof", null, null);
+        add(result, "kill", null, alnumFlags());
+        add(result, "uname", null, new String[]{"-a", "-r", "-s", "-m", "-n"});
+        add(result, "date", null, new String[]{"-u", "--utc"});
+        add(result, "sleep", null, null);
+        String[] testFlags = {"-n", "-z", "-e", "-a", "-f", "-d", "-s", "-r", "-w",
+                "-x", "-q", "-g", "-t", "-l"};
+        add(result, "test", null, testFlags);
+        add(result, "[", null, testFlags);
+        add(result, "true", null, null);
+        add(result, "false", null, null);
+        add(result, "printf", null, null);
+        return result;
+    }
+
+    private void add(List<VirtualCommand> out, final String name,
+                     String[] values, String[] flags) {
+        CommandSchema.Builder builder = CommandSchema.builder(name)
+                .capability(Capability.FILE_ACCESS);
+        if (values != null) builder.value(values);
+        if (flags != null) builder.flag(flags);
+        builder.handle((ctx, args) -> run(ctx.pkg, name, ctx.args, ctx.stdin, ctx.cwd));
+        out.add(new SchemaCommand(builder.build()));
+    }
+
+    private static String[] alnumFlags() {
+        String chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        String[] flags = new String[chars.length()];
+        for (int i = 0; i < flags.length; i++) flags[i] = "-" + chars.charAt(i);
+        return flags;
     }
 
     ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args) {

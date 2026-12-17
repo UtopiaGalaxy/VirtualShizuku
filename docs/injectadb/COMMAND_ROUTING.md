@@ -84,9 +84,11 @@ and the virtual Android service namespaces (`window`, `display`, `user`,
 
 `cmd` stays a dynamic service dispatcher because its service namespace is
 runtime-selectable; each registered service still reuses the schema-routed
-handler above. File utilities in `VirtualFileCommands` remain on the legacy
-direct dispatch path for now (they already share the container resolver and
-history-preserving argument handling).
+handler above. File utilities in `VirtualFileCommands` are now registered
+through `CommandSchema` as well; their legacy body still handles the actual
+argument semantics (GNU-style `-name`, `-n/-c`, `test -eq` operators), while
+the schema declares the accepted option surface and resolves paths through
+`VirtualFileService`.
 
 ## Adding coverage
 
@@ -101,6 +103,5 @@ history-preserving argument handling).
   `RemoteTransactRouter` Parcel codecs so Binder wrappers and shell commands
   see the same state.
 
-File utilities continue to go through `VirtualFileCommands` for now; they
-already receive stdin/cwd and support the common GNU/Android options used by
-agent probes (`grep -m/-E/-o/-c`, `head -c`, `wc` on stdin).
+File utilities receive stdin/cwd and support the common GNU/Android options
+used by agent probes (`grep -m/-E/-o/-c`, `head -c`, `wc` on stdin).

@@ -254,6 +254,10 @@ public final class DebugCommandsTest {
                 shell.execute("x", "wm size --bogus").exitCode != 0
                         && shell.execute("x", "wm size --bogus").stderr
                         .contains("Unknown option: --bogus"));
+        check("file schema rejects unknown option",
+                shell.execute("x", "ls --bogus").exitCode != 0
+                        && shell.execute("x", "ls --bogus").stderr
+                        .contains("Unknown option: --bogus"));
 
         VirtualShell.DeviceSink device = new VirtualShell.DeviceSink() {
             public dev.injectadb.api.ShellCommandHandler.ShellResult input(String[] a) {

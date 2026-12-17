@@ -93,6 +93,7 @@ public final class VirtualShell {
         router.register(new InputCommand(device));
         router.register(new ScreencapCommand(device, services.files));
         router.register(new UiAutomatorCommand(device, services.files));
+        for (VirtualCommand command : files.commands()) router.register(command);
         router.register(new CmdCommand(router));
     }
 

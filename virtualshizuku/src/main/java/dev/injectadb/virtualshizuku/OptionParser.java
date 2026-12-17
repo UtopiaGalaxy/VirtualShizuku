@@ -67,6 +67,14 @@ public final class OptionParser {
                 }
                 continue;
             }
+            // GNU-style single-dash long options such as find's -name.
+            if (valueOptions.contains(arg)) {
+                seenOptions.add(arg);
+                String value = i + 1 < args.length && args[i + 1] != null
+                        ? args[++i] : "";
+                addValue(values, arg, value);
+                continue;
+            }
             for (int k = 1; k < arg.length(); k++) {
                 String option = "-" + arg.charAt(k);
                 seenOptions.add(option);
