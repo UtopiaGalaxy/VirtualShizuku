@@ -81,12 +81,12 @@ public final class VirtualShell {
         router.alias("activity", "am");
         router.register(new SettingsCommand(services.settings));
         router.register(new AppOpsCommand(services.appOps));
-        router.register(new DumpsysCommand(services, state));
+        router.register(new DumpsysCommand(services));
         for (VirtualCommand command : SystemCommand.create(services)) router.register(command);
         for (VirtualCommand command : AndroidServiceCommand.create(services)) router.register(command);
         router.register(new ContentCommand(services.settings));
         router.register(new DeviceConfigCommand(services.settings));
-        router.register(new LocksettingsCommand(state));
+        router.register(new LocksettingsCommand(services.device));
         router.register(new ImeCommand(services.device));
         router.register(new LogcatCommand(container));
         router.register(new DpmCommand(container));

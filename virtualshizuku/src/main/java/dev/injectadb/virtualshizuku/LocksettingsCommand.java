@@ -2,14 +2,15 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.service.VirtualDeviceService;
 
 /** {@code locksettings}: schema-routed state queries and safe toggles. */
 public final class LocksettingsCommand extends SchemaCommand {
-    public LocksettingsCommand(VirtualDeviceState state) {
-        super(buildSchema(state));
+    public LocksettingsCommand(VirtualDeviceService device) {
+        super(buildSchema(device));
     }
 
-    private static CommandSchema buildSchema(VirtualDeviceState state) {
+    private static CommandSchema buildSchema(VirtualDeviceService device) {
         CommandSchema.Builder root = CommandSchema.builder("locksettings")
                 .capability(Capability.SETTINGS_WRITE)
                 .value("--user", "--old", "--new", "--password", "--pattern",
@@ -20,11 +21,11 @@ public final class LocksettingsCommand extends SchemaCommand {
                     return unsupported("locksettings " + first);
                 });
         root.node("get-disabled").handle((ctx, args) ->
-                ok((state.lockscreenDisabled() ? "true" : "false") + "\n"));
+                ok((device.lockscreenDisabled() ? "true" : "false") + "\n"));
         root.node("set-disabled").handle((ctx, args) -> {
             String value = args.positional(0);
             if (value == null) return error("locksettings set-disabled: missing value\n");
-            state.setLockscreenDisabled(Boolean.parseBoolean(value));
+            device.setLockscreenDisabled(Boolean.parseBoolean(value));
             return ok("");
         });
         root.node("clear").handle((ctx, args) -> ok(""));

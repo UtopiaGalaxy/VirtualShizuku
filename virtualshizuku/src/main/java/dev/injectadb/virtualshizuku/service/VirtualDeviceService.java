@@ -47,4 +47,6 @@ public final class VirtualDeviceService {
     public void setNfcEnabled(boolean enabled) { state.setNfcEnabled(enabled); }
     public boolean airplaneMode() { return state.airplaneMode(); }
     public void setAirplaneMode(boolean enabled) { state.setAirplaneMode(enabled); }
+    public boolean lockscreenDisabled() { return state.lockscreenDisabled(); }
+    public void setLockscreenDisabled(boolean disabled) { state.setLockscreenDisabled(disabled); }
 }

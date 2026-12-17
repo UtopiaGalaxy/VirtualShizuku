@@ -11,12 +11,11 @@ import java.util.Map;
 
 /** Generic {@code dumpsys <service>}: one dispatcher, DumpWriter reports. */
 public final class DumpsysCommand extends SchemaCommand {
-    public DumpsysCommand(VirtualSystemServices services, VirtualDeviceState state) {
-        super(buildSchema(services, state));
+    public DumpsysCommand(VirtualSystemServices services) {
+        super(buildSchema(services));
     }
 
-    private static CommandSchema buildSchema(VirtualSystemServices services,
-                                              VirtualDeviceState state) {
+    private static CommandSchema buildSchema(VirtualSystemServices services) {
         CommandSchema.Builder root = CommandSchema.builder("dumpsys")
                 .capability(Capability.SHELL_COMMANDS)
                 .value("-t", "--user", "--display")
@@ -78,7 +77,7 @@ public final class DumpsysCommand extends SchemaCommand {
                 .heading("Virtual input service")
                 .field("  displayWidth", services.display.effectiveSize().split("x")[0])));
         root.node("lock_settings").handle((ctx, args) -> ok(new DumpWriter()
-                .field("lockscreenDisabled", state.lockscreenDisabled())));
+                .field("lockscreenDisabled", services.device.lockscreenDisabled())));
         root.node("device_config").handle((ctx, args) -> deviceConfigDump(services, args));
         root.node("cpuinfo").handle((ctx, args) -> ok(new DumpWriter()
                 .line("processor\t: virtual ("
