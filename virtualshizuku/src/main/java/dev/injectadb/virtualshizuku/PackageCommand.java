@@ -48,35 +48,36 @@ public final class PackageCommand implements VirtualCommand {
         String sub = subcommand(context.args);
         if (sub == null) return error("pm: no subcommand\n");
         ParsedArgs parsed = parserFor(sub).parse(context.args);
+        String unknown = SCHEMA.unknownOptionError(parsed);
+        if (unknown != null) return error(unknown);
         List<String> pos = parsed.positionals();
         if (pos.isEmpty()) return error("pm: no subcommand\n");
         if (!sub.equals(pos.get(0))) sub = pos.get(0);
         return dispatch(context.pkg, sub, parsed);
     }
 
+    // Strict schema for the subcommands whose Android option sets are
+    // fully declared; --user/--display come from CommandSchema centrally.
+    // Other subcommands keep the legacy permissive parser below.
+    private static final CommandSchema SCHEMA = new CommandSchema("pm")
+            .sub("list",
+                    new String[]{"--filter"},
+                    new String[]{"-r", "-d", "-g", "-t", "-k", "-s", "-3", "-f",
+                            "-u", "-l", "-i", "-e", "--show-versioncode"})
+            .sub("install",
+                    new String[]{"-i", "-S", "--install-location", "--abi", "-p"},
+                    new String[]{"-r", "-d", "-g", "-t", "-k", "-f", "-u",
+                            "--instant", "--full"})
+            .sub("uninstall",
+                    new String[]{"-p"},
+                    new String[]{"-k", "-r", "-d", "--full"})
+            .sub("resolve-activity",
+                    new String[]{"-n", "-a", "-d", "-t", "-c", "-p"},
+                    new String[]{"--brief", "--components", "--full"});
+
     private static OptionParser parserFor(String sub) {
-        if ("list".equals(sub)) {
-            return new OptionParser()
-                    .value("--user", "--filter", "--display")
-                    .flag("-r", "-d", "-g", "-t", "-k", "-s", "-3", "-f", "-u",
-                            "-l", "-i", "-e", "--show-versioncode");
-        }
-        if (sub.startsWith("install")) {
-            return new OptionParser()
-                    .value("--user", "-i", "-S", "--install-location", "--abi", "-p")
-                    .flag("-r", "-d", "-g", "-t", "-k", "-f", "-u", "--instant",
-                            "--full");
-        }
-        if ("uninstall".equals(sub)) {
-            return new OptionParser()
-                    .value("--user", "-p")
-                    .flag("-k", "-r", "-d", "--full");
-        }
-        if ("resolve-activity".equals(sub)) {
-            return new OptionParser()
-                    .value("--user", "-n", "-a", "-d", "-t", "-c", "--display", "-p")
-                    .flag("--brief", "--components", "--full");
-        }
+        OptionParser strict = SCHEMA.parserFor(sub);
+        if (strict != null) return strict;
         return new OptionParser()
                 .value("--user", "-n", "-p", "--display", "--uid", "--filter")
                 .flag("-r", "-d", "-g", "-t", "-k", "-s", "-3", "-f", "-u",
