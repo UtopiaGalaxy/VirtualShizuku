@@ -11,12 +11,27 @@ public final class ParsedArgs {
     private final List<String> positionals;
     private final Map<String, List<String>> values;
     private final java.util.Set<String> flags;
+    private final List<String> unknownOptions;
 
     ParsedArgs(List<String> positionals, Map<String, List<String>> values,
                java.util.Set<String> flags) {
         this.positionals = positionals;
         this.values = values;
         this.flags = flags;
+        this.unknownOptions = new ArrayList<>();
+    }
+
+    ParsedArgs(List<String> positionals, Map<String, List<String>> values,
+               java.util.Set<String> flags, List<String> unknownOptions) {
+        this.positionals = positionals;
+        this.values = values;
+        this.flags = flags;
+        this.unknownOptions = unknownOptions;
+    }
+
+    /** Options not declared by a strict parser, in encounter order. */
+    public List<String> unknownOptions() {
+        return Collections.unmodifiableList(unknownOptions);
     }
 
     public List<String> positionals() {
@@ -68,6 +83,6 @@ public final class ParsedArgs {
         if (count < positionals.size()) {
             rest.addAll(positionals.subList(count, positionals.size()));
         }
-        return new ParsedArgs(rest, new LinkedHashMap<>(values), flags);
+        return new ParsedArgs(rest, new LinkedHashMap<>(values), flags, unknownOptions);
     }
 }
