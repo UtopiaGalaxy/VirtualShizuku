@@ -279,7 +279,6 @@ class LauncherActivity : AppCompatActivity() {
         drawerList.layoutManager = GridLayoutManager(this, GRID_COLUMNS)
         drawerList.adapter = drawerAdapter
         drawerList.itemAnimator = null
-        drawerList.setHasFixedSize(true)
 
         drawerSearch.doAfterTextChanged { applyFilter() }
         drawerSearch.setOnEditorActionListener { _, _, _ ->
