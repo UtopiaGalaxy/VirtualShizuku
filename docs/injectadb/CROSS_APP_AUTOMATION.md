@@ -58,3 +58,9 @@ registration before returning, including after `-S`/`--stop`; it prints
 `--es mode text` are forwarded to the launched virtual Activity, so
 automation scripts can select the target's initial mode without relying on
 defaults.
+
+When the previous top ActivityRecord belongs to a process that has just been
+force-stopped, Bcore now falls back to a new-task launch instead of routing
+the proxy Activity through the dead process's appThread. This prevents a
+random no-Activity target after fast stop/start cycles; `-S` also lets the
+old process settle briefly before relaunching.

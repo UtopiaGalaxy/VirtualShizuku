@@ -254,8 +254,28 @@ public class ActivityStack {
                 resultTo = top.token;
             }
         }
+        // The top activity may belong to a process that was just force-stopped.
+        // Its ActivityRecord is removed asynchronously, so launching through
+        // that record would route the proxy activity to a dead appThread and
+        // leave the freshly created target process without an Activity.
+        if (topActivityRecord == null || !hasLiveAppThread(topActivityRecord)) {
+            return startActivityInNewTaskLocked(userId, intent, activityInfo, resultTo,
+                    launchModeFlags);
+        }
         return startActivityInSourceTask(intent,
                 resolvedType, resultTo, resultWho, requestCode, flags, options, userId, topActivityRecord, activityInfo, launchModeFlags);
+    }
+
+    private static boolean hasLiveAppThread(ActivityRecord record) {
+        if (record == null || record.processRecord == null) return false;
+        IInterface appThread = record.processRecord.appThread;
+        if (appThread == null) return false;
+        try {
+            IBinder binder = appThread.asBinder();
+            return binder != null && binder.isBinderAlive();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private void deliverNewIntentLocked(ActivityRecord activityRecord, Intent intent) {
