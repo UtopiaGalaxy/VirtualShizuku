@@ -22,6 +22,7 @@ public final class DebugCommandsTest {
 
     public static void main(String[] args) throws Exception {
         File root = Files.createTempDirectory("vshizuku-fs").toFile();
+        final String[] startedExtras = new String[2];
         List<String> logs = new ArrayList<>(Arrays.asList(
                 "12-16 20:00:00.000 100 101 D/Target: hello",
                 "12-16 20:00:01.000 100 102 E/Other: error",
@@ -33,6 +34,12 @@ public final class DebugCommandsTest {
             public boolean setPackageFrozen(String p, String t, boolean f) { return true; }
             public boolean forceStop(String p, String t) { return true; }
             public boolean startActivity(String p, String t, String a) { return true; }
+            @Override public boolean startActivity(String p, String t, String a,
+                                                   java.util.Map<String, String> extras) {
+                startedExtras[0] = t;
+                startedExtras[1] = extras != null ? extras.get("mode") : null;
+                return true;
+            }
             public String topPackage() { return "com.example.a"; }
             public String resolveShellPath(String p, String path) {
                 return path.startsWith("/virt") ? root.getAbsolutePath() + path : path;
@@ -151,6 +158,10 @@ public final class DebugCommandsTest {
         check("am start-activity options",
                 shell.execute("x", "am start-activity --user 0 -n com.example.a/.Main "
                         + "-a android.intent.action.VIEW").exitCode == 0);
+        check("am start -W waits and reports Status ok",
+                shell.execute("x", "am start -W -S -n com.example.a/.Main "
+                        + "--es mode text").stdout.contains("Status: ok")
+                        && "text".equals(startedExtras[1]));
         check("settings option ordering",
                 shell.execute("x", "settings --user 0 put global optkey optval").exitCode == 0
                         && shell.execute("x", "settings get global optkey").stdout.trim()

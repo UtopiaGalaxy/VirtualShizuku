@@ -121,6 +121,42 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     }
 
     @Override
+    public boolean startActivity(String requestingPackage, String targetPackage,
+                                 String activityClass,
+                                 java.util.Map<String, String> extras) {
+        if (activityClass == null || activityClass.isEmpty()) {
+            // Preserve default-launcher behavior when no component was given.
+            return startActivity(requestingPackage, targetPackage, activityClass);
+        }
+        try {
+            Class<?> intentClass = Class.forName("android.content.Intent");
+            Object intent = intentClass.getConstructor().newInstance();
+            String className = activityClass.startsWith(".")
+                    ? targetPackage + activityClass
+                    : (!activityClass.contains(".") ? targetPackage + "." + activityClass
+                    : activityClass);
+            Class<?> componentClass = Class.forName("android.content.ComponentName");
+            Object component = componentClass.getConstructor(String.class, String.class)
+                    .newInstance(targetPackage, className);
+            intentClass.getMethod("setComponent", componentClass).invoke(intent, component);
+            if (extras != null) {
+                java.lang.reflect.Method putExtra =
+                        intentClass.getMethod("putExtra", String.class, String.class);
+                for (java.util.Map.Entry<String, String> extra : extras.entrySet()) {
+                    putExtra.invoke(intent, extra.getKey(), extra.getValue());
+                }
+            }
+            java.lang.reflect.Method start = core.getClass()
+                    .getMethod("startActivity", intentClass, int.class);
+            start.invoke(core, intent, userId);
+            return true;
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("container startActivity failed: " + t);
+            return false;
+        }
+    }
+
+    @Override
     public boolean grantPermission(String requestingPackage, String targetPackage,
                                    String permission, boolean granted) {
         try {
@@ -361,29 +397,12 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public String foregroundPackage() {
-        try {
-            String systemDir = systemDirPath();
-            File agents = new File(new File(systemDir, "vshizuku-debug"), "agents");
-            File[] files = agents.listFiles();
-            List<DebugAgentRegistry.Entry> entries = new ArrayList<>();
-            if (files != null) {
-                for (File file : files) {
-                    if (!file.isFile() || !file.getName().endsWith(".agent")) continue;
-                    DebugAgentRegistry.Entry entry =
-                            DebugAgentRegistry.parse(readSmall(file));
-                    if (entry != null) entries.add(entry);
-                }
-            }
-            DebugAgentRegistry.Entry selected =
-                    DebugAgentRegistry.select(entries, null);
-            if (selected != null) {
-                VirtualDiagnostics.log("container foreground registry pkg="
-                        + selected.packageName + " pid=" + selected.pid
-                        + " active=" + selected.active);
-                return selected.packageName;
-            }
-        } catch (Throwable t) {
-            VirtualDiagnostics.log("container foreground registry failed: " + t);
+        DebugAgentRegistry.Entry selected = registryForegroundEntry();
+        if (selected != null) {
+            VirtualDiagnostics.log("container foreground registry pkg="
+                    + selected.packageName + " pid=" + selected.pid
+                    + " active=" + selected.active);
+            return selected.packageName;
         }
         // Compatibility fallback for agents from older builds that still
         // write the single foreground file.
@@ -411,6 +430,33 @@ public final class PixelBlackboxContainer implements VirtualContainer {
             return parts[0];
         } catch (Throwable t) {
             VirtualDiagnostics.log("container foreground failed: " + t);
+            return null;
+        }
+    }
+
+    @Override
+    public int foregroundPid() {
+        DebugAgentRegistry.Entry selected = registryForegroundEntry();
+        return selected != null ? selected.pid : -1;
+    }
+
+    private DebugAgentRegistry.Entry registryForegroundEntry() {
+        try {
+            String systemDir = systemDirPath();
+            File agents = new File(new File(systemDir, "vshizuku-debug"), "agents");
+            File[] files = agents.listFiles();
+            List<DebugAgentRegistry.Entry> entries = new ArrayList<>();
+            if (files != null) {
+                for (File file : files) {
+                    if (!file.isFile() || !file.getName().endsWith(".agent")) continue;
+                    DebugAgentRegistry.Entry entry =
+                            DebugAgentRegistry.parse(readSmall(file));
+                    if (entry != null) entries.add(entry);
+                }
+            }
+            return DebugAgentRegistry.select(entries, null);
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("container foreground registry failed: " + t);
             return null;
         }
     }

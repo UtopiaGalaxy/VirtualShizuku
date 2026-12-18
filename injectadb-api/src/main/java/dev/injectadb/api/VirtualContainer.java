@@ -19,8 +19,18 @@ public interface VirtualContainer {
 
     boolean startActivity(String requestingPackage, String targetPackage, String activityClass);
 
+    /** Start with string extras (used by {@code am start --es ...}). */
+    default boolean startActivity(String requestingPackage, String targetPackage,
+                                  String activityClass,
+                                  java.util.Map<String, String> extras) {
+        return startActivity(requestingPackage, targetPackage, activityClass);
+    }
+
     /** Package name of the foreground virtual app, or null if none. */
     String topPackage();
+
+    /** PID of the foreground virtual app debug agent, or -1 if unknown. */
+    default int foregroundPid() { return -1; }
 
     /** Virtual running processes as "pid uid processName package" lines. */
     default java.util.List<String> runningProcesses() { return java.util.Collections.emptyList(); }

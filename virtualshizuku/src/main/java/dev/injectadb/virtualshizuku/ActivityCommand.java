@@ -34,7 +34,7 @@ public final class ActivityCommand extends SchemaCommand {
         root.node("get-current-user-id").handle((ctx, args) ->
                 ok(activities.currentUserId() + "\n"));
         root.node("start", "start-activity")
-                .handle((ctx, args) -> start(activities, ctx.pkg, args));
+                .handle((ctx, args) -> start(activities, ctx.pkg, ctx.args, args));
         root.node("force-stop").handle((ctx, args) ->
                 forceStop(activities, ctx.pkg, args));
         root.node("kill").handle((ctx, args) -> ok(""));
@@ -51,6 +51,7 @@ public final class ActivityCommand extends SchemaCommand {
 
     private static ShellCommandHandler.ShellResult start(VirtualActivityService activities,
                                                           String requestingPackage,
+                                                          String[] rawArgs,
                                                           ParsedArgs args) {
         String component = args.value("-n");
         String packageName = args.value("-p");
@@ -65,15 +66,70 @@ public final class ActivityCommand extends SchemaCommand {
             return unsupported("am start (missing -n component or -p package)");
         }
         if (args.has("-S") || args.has("--stop")) {
+            // Capture the current foreground agent before force-stop so -W can
+            // wait for the restarted target process instead of accepting the
+            // dying process's stale registration.
+            int previousPid = activities.foregroundPid();
             activities.forceStop(requestingPackage, packageName);
+            boolean started = activities.start(requestingPackage, packageName,
+                    activityClass, stringExtras(rawArgs));
+            if (!started) return error("Error: Activity not started\n");
+            boolean wait = args.has("-W") || args.has("--wait");
+            if (wait) waitForForeground(activities, packageName, previousPid, true);
+            return startOutput(args, component, wait);
         }
-        boolean started = activities.start(requestingPackage, packageName, activityClass);
+        boolean started = activities.start(requestingPackage, packageName,
+                activityClass, stringExtras(rawArgs));
         if (!started) return error("Error: Activity not started\n");
+        boolean wait = args.has("-W") || args.has("--wait");
+        if (wait) waitForForeground(activities, packageName,
+                activities.foregroundPid(), false);
+        return startOutput(args, component, wait);
+    }
+
+    private static java.util.Map<String, String> stringExtras(String[] argv) {
+        java.util.Map<String, String> extras = new java.util.LinkedHashMap<>();
+        if (argv == null) return extras;
+        for (int i = 0; i < argv.length; i++) {
+            if (!"--es".equals(argv[i])) continue;
+            if (i + 2 >= argv.length) break;
+            extras.put(argv[i + 1], argv[i + 2]);
+            i += 2;
+        }
+        return extras;
+    }
+
+    private static void waitForForeground(VirtualActivityService activities,
+                                           String targetPackage, int previousPid,
+                                           boolean restarted) {
+        long deadline = System.currentTimeMillis() + 8000L;
+        while (System.currentTimeMillis() < deadline) {
+            String top = activities.topPackage();
+            int pid = activities.foregroundPid();
+            if (targetPackage.equals(top)) {
+                if (!restarted || pid <= 0 || previousPid <= 0 || pid != previousPid) {
+                    return;
+                }
+            }
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static ShellCommandHandler.ShellResult startOutput(ParsedArgs args,
+                                                                String component,
+                                                                boolean wait) {
         StringBuilder intent = new StringBuilder();
         if (args.value("-a") != null) intent.append("act=").append(args.value("-a")).append(" ");
         if (args.value("-d") != null) intent.append("dat=").append(args.value("-d")).append(" ");
         intent.append("cmp=").append(component);
-        return ok("Starting: Intent { " + intent.toString().trim() + " }\n");
+        String output = "Starting: Intent { " + intent.toString().trim() + " }\n";
+        if (wait) output += "Status: ok\n";
+        return ok(output);
     }
 
     private static ShellCommandHandler.ShellResult forceStop(VirtualActivityService activities,

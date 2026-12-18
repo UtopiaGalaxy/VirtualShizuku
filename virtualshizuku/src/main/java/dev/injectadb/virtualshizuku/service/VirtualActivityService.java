@@ -16,7 +16,13 @@ public final class VirtualActivityService {
     }
 
     public boolean start(String requestingPackage, String targetPackage, String activityClass) {
-        return container.startActivity(requestingPackage, targetPackage, activityClass);
+        return start(requestingPackage, targetPackage, activityClass,
+                java.util.Collections.emptyMap());
+    }
+
+    public boolean start(String requestingPackage, String targetPackage, String activityClass,
+                         java.util.Map<String, String> extras) {
+        return container.startActivity(requestingPackage, targetPackage, activityClass, extras);
     }
 
     public boolean forceStop(String requestingPackage, String targetPackage) {
@@ -34,6 +40,10 @@ public final class VirtualActivityService {
 
     public String topPackage() {
         return container.topPackage();
+    }
+
+    public int foregroundPid() {
+        return container.foregroundPid();
     }
 
     public java.util.List<String> runningProcesses() {

@@ -51,3 +51,10 @@ be in a state where its view hierarchy is attached; bringing it to the
 foreground with `am start` before reading the UI tree or injecting coordinates
 is the safest cross-app sequence. View-level injection is local to the
 target's virtual process and does not use host input permissions.
+
+`am start -W` (and `--wait`) waits for the target's fresh debug-agent
+registration before returning, including after `-S`/`--stop`; it prints
+`Status: ok` like the platform tool. String extras such as
+`--es mode text` are forwarded to the launched virtual Activity, so
+automation scripts can select the target's initial mode without relying on
+defaults.
