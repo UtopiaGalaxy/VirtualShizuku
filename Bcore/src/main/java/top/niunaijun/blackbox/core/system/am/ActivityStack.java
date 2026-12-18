@@ -96,6 +96,7 @@ public class ActivityStack {
     public int startActivityLocked(int userId, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, Bundle options) {
         synchronized (mTasks) {
             synchronizeTasks();
+            pruneDeadActivitiesLocked();
         }
 
         ResolveInfo resolveInfo = BPackageManagerService.get().resolveActivity(intent, GET_ACTIVITIES, resolvedType, userId);
@@ -276,6 +277,45 @@ public class ActivityStack {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /**
+     * Remove task records whose process has gone away. Bcore kills a virtual
+     * process before its ActivityRecords are torn down, so a fast
+     * {@code am start -S} could otherwise pick a dead record as the top of the
+     * task and route the new proxy Activity through its dead appThread.
+     */
+    private void pruneDeadActivitiesLocked() {
+        for (TaskRecord task : mTasks.values()) {
+            synchronized (task.activities) {
+                java.util.Iterator<ActivityRecord> iterator = task.activities.iterator();
+                while (iterator.hasNext()) {
+                    ActivityRecord record = iterator.next();
+                    if (record == null) {
+                        iterator.remove();
+                        continue;
+                    }
+                    if (!record.finished && hasLiveProcess(record)) continue;
+                    record.finished = true;
+                    iterator.remove();
+                    Slog.d(TAG, "prune dead activity: " + record.component);
+                }
+            }
+        }
+    }
+
+    private static boolean hasLiveProcess(ActivityRecord record) {
+        ProcessRecord process = record.processRecord;
+        if (process == null || process.appThread == null) return false;
+        try {
+            IBinder binder = process.appThread.asBinder();
+            if (binder == null || !binder.isBinderAlive()) return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+        ProcessRecord current = BProcessManagerService.get().findProcessRecord(
+                process.getPackageName(), process.processName, process.userId);
+        return current == process;
     }
 
     private void deliverNewIntentLocked(ActivityRecord activityRecord, Intent intent) {

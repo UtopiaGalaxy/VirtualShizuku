@@ -64,3 +64,8 @@ force-stopped, Bcore now falls back to a new-task launch instead of routing
 the proxy Activity through the dead process's appThread. This prevents a
 random no-Activity target after fast stop/start cycles; `-S` also lets the
 old process settle briefly before relaunching.
+
+`ActivityStack` additionally prunes task records whose ProcessRecord is no
+longer registered/alive before resolving a launch, so the next launch uses a
+live task top (for example the automation app) instead of a stale target
+record left behind by force-stop.
