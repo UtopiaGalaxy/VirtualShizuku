@@ -423,7 +423,7 @@ public final class PixelBlackboxContainer implements VirtualContainer {
                 return null;
             }
             int pid = Integer.parseInt(parts[1]);
-            boolean procExists = new File("/proc/" + pid).exists();
+            boolean procExists = DebugAgentRegistry.isProcessAlive(pid);
             VirtualDiagnostics.log("container foreground pkg=" + parts[0]
                     + " pid=" + pid + " procVisible=" + procExists);
             if (pid <= 0 || !procExists) return null;
