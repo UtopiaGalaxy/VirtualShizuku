@@ -84,6 +84,10 @@
     <string name="launcher_open_drawer">All apps</string>
     <string name="launcher_change_wallpaper">Wallpaper</string>
     <string name="launcher_wallpaper_failed">No wallpaper picker available</string>
+    <string name="launcher_sort_icons">Sort icons</string>
+    <string name="launcher_sort_done">Finish sorting</string>
+    <string name="launcher_sort_hint">Long-press and drag icons to reorder</string>
+    <string name="launcher_sort_saved">Home order saved</string>
     <string name="launcher_clock_label">Clock</string>
     <string name="launcher_open_settings">Open settings</string>
     <string name="launcher_app_manager">App manager</string>

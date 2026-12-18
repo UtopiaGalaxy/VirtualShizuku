@@ -31,6 +31,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,7 +72,9 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var drawerList: RecyclerView
     private lateinit var drawerSearch: EditText
     private lateinit var drawerEmpty: TextView
-    private lateinit var homeGrid: LinearLayout
+    private lateinit var homeGrid: RecyclerView
+    private lateinit var homeAdapter: HomeAdapter
+    private lateinit var homeTouchHelper: ItemTouchHelper
     private lateinit var dockContainer: LinearLayout
     private lateinit var clockWidget: LinearLayout
     private lateinit var clockTime: TextView
@@ -89,6 +92,7 @@ class LauncherActivity : AppCompatActivity() {
     private var lastLoadedAt = 0L
     private var showUserBadges = false
     private var homeEntrancePlayed = false
+    private var homeSortMode = false
 
     private val clockHandler = Handler(Looper.getMainLooper())
 
@@ -293,6 +297,39 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun setUpHome() {
         homeContainer.isLongClickable = true
+        homeAdapter = HomeAdapter()
+        homeGrid.layoutManager = GridLayoutManager(this, GRID_COLUMNS)
+        homeGrid.adapter = homeAdapter
+        homeGrid.itemAnimator = null
+        homeTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+                ItemTouchHelper.UP or ItemTouchHelper.DOWN or
+                        ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0) {
+            override fun onMove(recyclerView: RecyclerView,
+                                viewHolder: RecyclerView.ViewHolder,
+                                target: RecyclerView.ViewHolder): Boolean {
+                val from = viewHolder.bindingAdapterPosition
+                val to = target.bindingAdapterPosition
+                if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
+                // Keep the PixelBox settings entry pinned at the first position.
+                if (pinnedApps.firstOrNull()?.isSettings == true && (from == 0 || to == 0)) {
+                    return false
+                }
+                java.util.Collections.swap(pinnedApps, from, to)
+                homeAdapter.notifyItemMoved(from, to)
+                return true
+            }
+
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
+
+            override fun isLongPressDragEnabled(): Boolean = false
+
+            override fun clearView(recyclerView: RecyclerView,
+                                   viewHolder: RecyclerView.ViewHolder) {
+                super.clearView(recyclerView, viewHolder)
+                persistHomeOrder()
+            }
+        })
+        homeTouchHelper.attachToRecyclerView(homeGrid)
     }
 
     private fun applyWindowInsets() {
@@ -386,64 +423,71 @@ class LauncherActivity : AppCompatActivity() {
     // ---------------------------------------------------------------------------------------
 
     private fun buildHomeGrid() {
-        homeGrid.removeAllViews()
-        val inflater = LayoutInflater.from(this)
-        val iconSize = dp(56)
-        val rows = (pinnedApps.size + GRID_COLUMNS - 1) / GRID_COLUMNS
+        if (!::homeAdapter.isInitialized) return
+        homeAdapter.submit(pinnedApps, !homeEntrancePlayed)
+    }
 
-        for (row in 0 until rows) {
-            val rowView = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                )
+    private fun persistHomeOrder() {
+        if (!::prefs.isInitialized) return
+        val keys = pinnedApps.filterNot { it.isSettings }.map { it.key }
+        val stored = prefs.pinnedKeys()
+        if (stored != keys || !prefs.isCustomized()) prefs.savePinned(keys)
+    }
+
+    private inner class HomeAdapter : RecyclerView.Adapter<HomeAdapter.Holder>() {
+
+        private var items: List<LauncherApp> = emptyList()
+        private var playEntrance = false
+
+        inner class Holder(val root: View) : RecyclerView.ViewHolder(root) {
+            val icon: ImageView = root.findViewById(R.id.appIcon)
+            val name: TextView = root.findViewById(R.id.appName)
+            val badge: TextView = root.findViewById(R.id.userBadge)
+        }
+
+        fun submit(apps: List<LauncherApp>, animate: Boolean) {
+            items = apps
+            playEntrance = animate
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: android.view.ViewGroup,
+                                        viewType: Int): Holder {
+            val view = LayoutInflater.from(parent.context)
+                    .inflate(R.layout.item_home_app, parent, false)
+            return Holder(view)
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val app = items[position]
+            holder.name.text = app.label
+            holder.icon.setImageBitmap(AppIconLoader.loadSync(
+                    this@LauncherActivity, app, dp(56)))
+            LauncherUserBadge.bind(holder.badge, app.userId, showUserBadges)
+            holder.root.alpha = if (playEntrance) 0f else 1f
+            holder.root.translationY = if (playEntrance) dp(10).toFloat() else 0f
+            if (playEntrance) {
+                holder.root.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setStartDelay((position * 26).toLong())
+                        .setDuration(220L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
             }
-            for (column in 0 until GRID_COLUMNS) {
-                val index = row * GRID_COLUMNS + column
-                val cell = FrameLayout(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                            0,
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                            1f
-                    )
-                }
-                if (index < pinnedApps.size) {
-                    val app = pinnedApps[index]
-                    val item = inflater.inflate(R.layout.item_home_app, cell, false)
-                    val icon = item.findViewById<ImageView>(R.id.appIcon)
-                    val name = item.findViewById<TextView>(R.id.appName)
-                    val badge = item.findViewById<TextView>(R.id.userBadge)
-                    name.text = app.label
-                    icon.setImageBitmap(AppIconLoader.loadSync(this, app, iconSize))
-                    LauncherUserBadge.bind(badge, app.userId, showUserBadges)
-                    item.setOnClickListener { launchApp(app) }
-                    item.setOnLongClickListener {
-                        showAppMenu(app)
-                        true
-                    }
-                    if (!homeEntrancePlayed) {
-                        item.alpha = 0f
-                        item.translationY = dp(10).toFloat()
-                        item.animate()
-                                .alpha(1f)
-                                .translationY(0f)
-                                .setStartDelay((index * 26).toLong())
-                                .setDuration(220L)
-                                .setInterpolator(DecelerateInterpolator())
-                                .start()
-                    }
-                    cell.addView(
-                            item,
-                            FrameLayout.LayoutParams(
-                                    FrameLayout.LayoutParams.MATCH_PARENT,
-                                    FrameLayout.LayoutParams.WRAP_CONTENT
-                            )
-                    )
-                }
-                rowView.addView(cell)
+            holder.root.setOnClickListener {
+                if (!homeSortMode) launchApp(items.getOrNull(holder.bindingAdapterPosition) ?: app)
             }
-            homeGrid.addView(rowView)
+            holder.root.setOnLongClickListener {
+                if (homeSortMode) {
+                    homeTouchHelper.startDrag(holder)
+                } else {
+                    showAppMenu(app)
+                }
+                true
+            }
         }
     }
 
@@ -652,7 +696,9 @@ class LauncherActivity : AppCompatActivity() {
         val items = arrayOf(
                 getString(R.string.launcher_open_drawer),
                 getString(R.string.launcher_app_manager),
-                getString(R.string.launcher_change_wallpaper)
+                getString(R.string.launcher_change_wallpaper),
+                getString(if (homeSortMode) R.string.launcher_sort_done
+                        else R.string.launcher_sort_icons)
         )
         AlertDialog.Builder(this)
                 .setItems(items) { _, which ->
@@ -660,9 +706,20 @@ class LauncherActivity : AppCompatActivity() {
                         0 -> openDrawer()
                         1 -> openAppManager()
                         2 -> changeWallpaper()
+                        3 -> toggleHomeSortMode()
                     }
                 }
                 .show()
+    }
+
+    private fun toggleHomeSortMode() {
+        homeSortMode = !homeSortMode
+        if (homeSortMode) {
+            toast(getString(R.string.launcher_sort_hint))
+        } else {
+            persistHomeOrder()
+            toast(getString(R.string.launcher_sort_saved))
+        }
     }
 
     private fun changeWallpaper() {

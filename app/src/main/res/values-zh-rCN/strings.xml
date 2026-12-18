@@ -80,6 +80,10 @@
     <string name="launcher_open_drawer">全部应用</string>
     <string name="launcher_change_wallpaper">更换壁纸</string>
     <string name="launcher_wallpaper_failed">没有可用的壁纸选择器</string>
+    <string name="launcher_sort_icons">排列桌面图标</string>
+    <string name="launcher_sort_done">完成排序</string>
+    <string name="launcher_sort_hint">长按并拖动图标调整顺序</string>
+    <string name="launcher_sort_saved">桌面顺序已保存</string>
     <string name="launcher_clock_label">时钟</string>
     <string name="launcher_open_settings">打开设置</string>
     <string name="launcher_app_manager">应用管理</string>

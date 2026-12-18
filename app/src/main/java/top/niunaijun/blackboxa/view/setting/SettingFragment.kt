@@ -85,7 +85,7 @@ class SettingFragment : PreferenceFragmentCompat() {
             true
         }
         findPreference<Preference>("open_source")?.setOnPreferenceClickListener {
-            openUrl("https://github.com/loongqing/PixelBlackbox")
+            openUrl("https://github.com/UtopiaGalaxy/VirtualShizuku")
             true
         }
     }

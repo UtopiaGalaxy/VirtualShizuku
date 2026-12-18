@@ -23,7 +23,7 @@
 - The app manager's internal host-package fallback now reads the runtime host package instead of
   the old `top.niunaijun.blackbox` prefix.
 - Settings: removed the "Send Logs" and "Telegram Group" entries. "Open Source" now shows and opens
-  the current project URL, `https://github.com/loongqing/PixelBlackbox`.
+  the current project URL, `https://github.com/UtopiaGalaxy/VirtualShizuku`.
 
 
 ## Version: Material 3 + PixelBox (2026-12-11)

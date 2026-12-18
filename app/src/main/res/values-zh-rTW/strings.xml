@@ -79,6 +79,10 @@
     <string name="launcher_open_drawer">全部應用程式</string>
     <string name="launcher_change_wallpaper">更換桌布</string>
     <string name="launcher_wallpaper_failed">沒有可用的桌布選擇器</string>
+    <string name="launcher_sort_icons">排列桌面圖示</string>
+    <string name="launcher_sort_done">完成排序</string>
+    <string name="launcher_sort_hint">長按並拖曳圖示調整順序</string>
+    <string name="launcher_sort_saved">桌面順序已儲存</string>
     <string name="launcher_clock_label">時鐘</string>
     <string name="launcher_open_settings">開啟設定</string>
     <string name="launcher_app_manager">應用程式管理</string>

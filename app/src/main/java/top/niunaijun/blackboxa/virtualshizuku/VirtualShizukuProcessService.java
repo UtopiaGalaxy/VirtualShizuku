@@ -148,16 +148,16 @@ public class VirtualShizukuProcessService extends Service {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder builder = new Notification.Builder(this, channelId());
                 builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-                        .setContentTitle("VirtualShizuku")
-                        .setContentText("Cross-app automation service is running")
+                        .setContentTitle("VirtualShizuku容器保活")
+                        .setContentText("容器与跨应用自动化服务正在运行")
                         .setOngoing(true)
                         .setAutoCancel(false);
                 startForeground(NOTIFICATION_ID, builder.build());
             } else {
                 Notification.Builder builder = new Notification.Builder(this);
                 builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-                        .setContentTitle("VirtualShizuku")
-                        .setContentText("Cross-app automation service is running")
+                        .setContentTitle("VirtualShizuku容器保活")
+                        .setContentText("容器与跨应用自动化服务正在运行")
                         .setOngoing(true)
                         .setAutoCancel(false);
                 startForeground(NOTIFICATION_ID, builder.build());

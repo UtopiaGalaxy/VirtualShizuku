@@ -219,7 +219,11 @@ public final class VirtualShizukuManager {
         public final String packageName;
         public final String label;
         public final int userId;
-        ShizukuApp(String p, String l, int u) { packageName = p; label = l; userId = u; }
+        public final android.content.pm.ApplicationInfo applicationInfo;
+        ShizukuApp(String p, String l, int u,
+                   android.content.pm.ApplicationInfo info) {
+            packageName = p; label = l; userId = u; applicationInfo = info;
+        }
     }
 
     public java.util.List<ShizukuApp> listShizukuApps() {
@@ -245,12 +249,12 @@ public final class VirtualShizukuManager {
                         label = String.valueOf(pi.applicationInfo.loadLabel(appContext.getPackageManager()));
                     }
                 } catch (Throwable ignored) {}
-                out.add(new ShizukuApp(pi.packageName, label, userId));
+                out.add(new ShizukuApp(pi.packageName, label, userId, pi.applicationInfo));
             }
         }
         // Granted packages that detection missed still show up for revoking.
         for (String pkg : grantedPackages()) {
-            if (seen.add(pkg)) out.add(new ShizukuApp(pkg, pkg, 0));
+            if (seen.add(pkg)) out.add(new ShizukuApp(pkg, pkg, 0, null));
         }
         java.util.Collections.sort(out, (a, b) -> a.label.compareToIgnoreCase(b.label));
         return out;

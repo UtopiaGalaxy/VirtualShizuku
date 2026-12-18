@@ -61,6 +61,7 @@ class VirtualShizukuManagerFragment : PreferenceFragmentCompat() {
             category.addPreference(SwitchPreferenceCompat(requireContext()).apply {
                 key = "vshizuku_" + app.packageName
                 title = app.label
+                icon = loadAppIcon(app)
                 summary = app.packageName +
                     if (app.userId > 0) " · " + getString(R.string.virtual_shizuku_space, app.userId) else ""
                 isPersistent = false
@@ -72,6 +73,15 @@ class VirtualShizukuManagerFragment : PreferenceFragmentCompat() {
                     true
                 }
             })
+        }
+    }
+
+    private fun loadAppIcon(app: VirtualShizukuManager.ShizukuApp): android.graphics.drawable.Drawable? {
+        val info = app.applicationInfo ?: return null
+        return try {
+            top.niunaijun.blackbox.BlackBoxCore.getPackageManager().getApplicationIcon(info)
+        } catch (t: Throwable) {
+            null
         }
     }
 }

@@ -58,7 +58,7 @@
 
         <Preference
                 android:key="open_source"
-                android:summary="https://github.com/loongqing/PixelBlackbox"
+                android:summary="https://github.com/UtopiaGalaxy/VirtualShizuku"
                 android:title="@string/open_source_path" />
     </PreferenceCategory>
 

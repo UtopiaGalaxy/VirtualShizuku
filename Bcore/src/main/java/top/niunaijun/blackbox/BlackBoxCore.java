@@ -1501,10 +1501,10 @@ public class BlackBoxCore extends ClientConfiguration {
             String virtualShizukuChannelId = BlackBoxCore.getContext().getPackageName()
                     + ".virtualshizuku_service";
             NotificationChannel virtualShizukuChannel = new NotificationChannel(
-                    virtualShizukuChannelId, "VirtualShizuku Service",
+                    virtualShizukuChannelId, "VirtualShizuku容器保活",
                     NotificationManager.IMPORTANCE_LOW);
             virtualShizukuChannel.setDescription(
-                    "Keeps VirtualShizuku cross-app automation available");
+                    "保持 VirtualShizuku 容器与跨应用自动化服务运行");
             virtualShizukuChannel.setShowBadge(false);
             virtualShizukuChannel.setSound(null, null);
             virtualShizukuChannel.enableVibration(false);

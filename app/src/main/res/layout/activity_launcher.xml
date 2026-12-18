@@ -63,12 +63,13 @@
                 tools:text="12月10日 周三" />
         </LinearLayout>
 
-        <LinearLayout
+        <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/homeGrid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:orientation="vertical"
+            android:clipToPadding="false"
+            android:nestedScrollingEnabled="false"
             android:paddingStart="6dp"
             android:paddingEnd="6dp" />
 
