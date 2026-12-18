@@ -70,6 +70,12 @@ public final class RemoteDebugDeviceBridge implements AgentCapabilities.DeviceBr
                     file.delete();
                     continue;
                 }
+                if (!DebugAgentRegistry.isProcessAlive(entry.pid)) {
+                    VirtualDiagnostics.log("bridge drop dead agent pkg=" + entry.packageName
+                            + " pid=" + entry.pid);
+                    file.delete();
+                    continue;
+                }
                 entries.add(entry);
             } catch (Throwable t) {
                 VirtualDiagnostics.log("bridge scan failed file=" + file.getName()

@@ -69,3 +69,17 @@ old process settle briefly before relaunching.
 longer registered/alive before resolving a launch, so the next launch uses a
 live task top (for example the automation app) instead of a stale target
 record left behind by force-stop.
+
+`am start -S -W` also handles the focus transition explicitly:
+
+- Debug-agent records whose PID no longer exists are ignored and removed, so
+  a killed app's `active=true` record cannot be reported as foreground.
+- For a force-stop while the target is foreground, the command waits for
+  focus to return to another freshly resumed virtual app before starting the
+  proxy. Starting while Android is still tearing down the old host activity
+  can drop the launch and leave the target process without an Activity.
+- `-W` accepts only a live, resumed target entry written at/after the launch,
+  read together with its package and PID as one snapshot. If the target does
+  not come to the foreground within the timeout, the command prints
+  `Status: timeout`, exits non-zero, and writes an error to stderr instead of
+  reporting a false `Status: ok`.

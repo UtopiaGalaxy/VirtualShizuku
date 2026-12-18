@@ -9,6 +9,26 @@ import java.util.List;
  */
 public interface VirtualContainer {
 
+    /**
+     * One consistent snapshot of the selected foreground debug agent.
+     * Callers that need the package and PID together must use this rather
+     * than calling {@link #topPackage()} and {@link #foregroundPid()}
+     * separately, which can observe two different agents while focus moves.
+     */
+    final class ForegroundInfo {
+        public final String packageName;
+        public final int pid;
+        public final boolean active;
+        public final long updatedAt;
+
+        public ForegroundInfo(String packageName, int pid, boolean active, long updatedAt) {
+            this.packageName = packageName;
+            this.pid = pid;
+            this.active = active;
+            this.updatedAt = updatedAt;
+        }
+    }
+
     List<String> listVirtualPackages(String requestingPackage);
 
     boolean installPackage(String requestingPackage, String apkPath);
@@ -31,6 +51,18 @@ public interface VirtualContainer {
 
     /** PID of the foreground virtual app debug agent, or -1 if unknown. */
     default int foregroundPid() { return -1; }
+
+    /**
+     * Atomic view of the selected foreground agent. Implementations backed by
+     * the debug-agent registry should return package, PID, active state and
+     * update timestamp from the same entry. {@code null} means no agent.
+     */
+    default ForegroundInfo foregroundInfo() {
+        String pkg = topPackage();
+        if (pkg == null) return null;
+        int pid = foregroundPid();
+        return new ForegroundInfo(pkg, pid, pid > 0, 0L);
+    }
 
     /** Virtual running processes as "pid uid processName package" lines. */
     default java.util.List<String> runningProcesses() { return java.util.Collections.emptyList(); }

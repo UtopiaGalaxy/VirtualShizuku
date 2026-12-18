@@ -46,6 +46,10 @@ public final class VirtualActivityService {
         return container.foregroundPid();
     }
 
+    public VirtualContainer.ForegroundInfo foregroundInfo() {
+        return container.foregroundInfo();
+    }
+
     public java.util.List<String> runningProcesses() {
         return container.runningProcesses();
     }

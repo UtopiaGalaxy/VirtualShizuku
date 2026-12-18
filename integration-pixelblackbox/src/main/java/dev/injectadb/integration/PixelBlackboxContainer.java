@@ -426,7 +426,7 @@ public final class PixelBlackboxContainer implements VirtualContainer {
             boolean procExists = new File("/proc/" + pid).exists();
             VirtualDiagnostics.log("container foreground pkg=" + parts[0]
                     + " pid=" + pid + " procVisible=" + procExists);
-            if (pid <= 0) return null;
+            if (pid <= 0 || !procExists) return null;
             return parts[0];
         } catch (Throwable t) {
             VirtualDiagnostics.log("container foreground failed: " + t);
@@ -436,8 +436,16 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public int foregroundPid() {
+        ForegroundInfo info = foregroundInfo();
+        return info != null ? info.pid : -1;
+    }
+
+    @Override
+    public ForegroundInfo foregroundInfo() {
         DebugAgentRegistry.Entry selected = registryForegroundEntry();
-        return selected != null ? selected.pid : -1;
+        if (selected == null) return null;
+        return new ForegroundInfo(selected.packageName, selected.pid,
+                selected.active, selected.updatedAt);
     }
 
     private DebugAgentRegistry.Entry registryForegroundEntry() {
@@ -451,7 +459,17 @@ public final class PixelBlackboxContainer implements VirtualContainer {
                     if (!file.isFile() || !file.getName().endsWith(".agent")) continue;
                     DebugAgentRegistry.Entry entry =
                             DebugAgentRegistry.parse(readSmall(file));
-                    if (entry != null) entries.add(entry);
+                    if (entry == null) continue;
+                    if (!DebugAgentRegistry.isProcessAlive(entry.pid)) {
+                        // The process died without removing its record; a
+                        // stale active entry must not win foreground lookup.
+                        VirtualDiagnostics.log("container foreground drop dead agent pkg="
+                                + entry.packageName + " pid=" + entry.pid);
+                        //noinspection ResultOfMethodCallIgnored
+                        file.delete();
+                        continue;
+                    }
+                    entries.add(entry);
                 }
             }
             return DebugAgentRegistry.select(entries, null);

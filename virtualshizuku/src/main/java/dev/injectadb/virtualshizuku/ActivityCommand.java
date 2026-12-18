@@ -2,10 +2,15 @@ package dev.injectadb.virtualshizuku;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.api.VirtualContainer;
 import dev.injectadb.virtualshizuku.service.VirtualActivityService;
 
 /** {@code am} and {@code cmd activity}: schema-routed activity manager CLI. */
 public final class ActivityCommand extends SchemaCommand {
+    /** Test hook: lower these in unit tests to exercise timeout paths quickly. */
+    static volatile long startWaitTimeoutMs = 8000L;
+    static volatile long focusSettleTimeoutMs = 6000L;
+
     public ActivityCommand(VirtualActivityService activities) {
         super(buildSchema(activities));
     }
@@ -66,28 +71,39 @@ public final class ActivityCommand extends SchemaCommand {
             return unsupported("am start (missing -n component or -p package)");
         }
         if (args.has("-S") || args.has("--stop")) {
-            // Capture the current foreground agent before force-stop so -W can
-            // wait for the restarted target process instead of accepting the
-            // dying process's stale registration.
-            int previousPid = activities.foregroundPid();
+            VirtualContainer.ForegroundInfo before = activities.foregroundInfo();
+            boolean targetWasForeground = before != null
+                    && packageName.equals(before.packageName) && before.active;
+            long stopAt = System.currentTimeMillis();
             activities.forceStop(requestingPackage, packageName);
-            // Bcore kills the old virtual process asynchronously. Launching
-            // in the same instant can target the dying process and leave no
-            // new process behind, so let the kill settle before restarting.
+            // Killing the top virtual activity makes Android tear down its
+            // real host activity. Starting a new proxy before the host has a
+            // resumed activity again can be dropped (and Bcore's foreground
+            // registration still holds the dead process for a moment). Wait
+            // for focus to return to another live agent, then launch.
+            if (targetWasForeground) {
+                waitForFocusReturn(activities, packageName, stopAt,
+                        focusSettleTimeoutMs);
+            }
             sleepForRestart();
+            long launchAt = System.currentTimeMillis();
             boolean started = activities.start(requestingPackage, packageName,
                     activityClass, stringExtras(rawArgs));
             if (!started) return error("Error: Activity not started\n");
             boolean wait = args.has("-W") || args.has("--wait");
-            if (wait) waitForForeground(activities, packageName, previousPid, true);
+            if (wait && !waitForForeground(activities, packageName, launchAt, true)) {
+                return timeout(component, packageName);
+            }
             return startOutput(args, component, wait);
         }
+        long launchAt = System.currentTimeMillis();
         boolean started = activities.start(requestingPackage, packageName,
                 activityClass, stringExtras(rawArgs));
         if (!started) return error("Error: Activity not started\n");
         boolean wait = args.has("-W") || args.has("--wait");
-        if (wait) waitForForeground(activities, packageName,
-                activities.foregroundPid(), false);
+        if (wait && !waitForForeground(activities, packageName, launchAt, false)) {
+            return timeout(component, packageName);
+        }
         return startOutput(args, component, wait);
     }
 
@@ -103,25 +119,56 @@ public final class ActivityCommand extends SchemaCommand {
         return extras;
     }
 
-    private static void waitForForeground(VirtualActivityService activities,
-                                           String targetPackage, int previousPid,
-                                           boolean restarted) {
-        long deadline = System.currentTimeMillis() + 8000L;
+    /**
+     * Wait until the target is a live, resumed agent. After a restart the
+     * record must also have been written at/after {@code freshSince}; that
+     * rejects the killed process's stale active entry even if its PID has
+     * not been reaped yet. Package, PID and timestamp come from one snapshot
+     * so an unrelated app becoming foreground cannot satisfy the check.
+     */
+    private static boolean waitForForeground(VirtualActivityService activities,
+                                              String targetPackage, long freshSince,
+                                              boolean requireFresh) {
+        long deadline = System.currentTimeMillis() + startWaitTimeoutMs;
         while (System.currentTimeMillis() < deadline) {
-            String top = activities.topPackage();
-            if (targetPackage.equals(top)) {
-                int pid = activities.foregroundPid();
-                if (!restarted || pid <= 0 || previousPid <= 0 || pid != previousPid) {
-                    return;
+            VirtualContainer.ForegroundInfo info = activities.foregroundInfo();
+            if (info != null && targetPackage.equals(info.packageName)
+                    && info.active && info.pid > 0) {
+                if (!requireFresh || info.updatedAt == 0L
+                        || info.updatedAt >= freshSince) {
+                    return true;
                 }
             }
             try {
                 Thread.sleep(100L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return;
+                return false;
             }
         }
+        return false;
+    }
+
+    /** Wait for focus to move away from a stopped app to a freshly resumed one. */
+    private static boolean waitForFocusReturn(VirtualActivityService activities,
+                                               String stoppedPackage, long stopAt,
+                                               long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            VirtualContainer.ForegroundInfo info = activities.foregroundInfo();
+            if (info != null && info.active && info.pid > 0
+                    && !stoppedPackage.equals(info.packageName)
+                    && (info.updatedAt == 0L || info.updatedAt >= stopAt)) {
+                return true;
+            }
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
     }
 
     private static void sleepForRestart() {
@@ -130,6 +177,14 @@ public final class ActivityCommand extends SchemaCommand {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private static ShellCommandHandler.ShellResult timeout(String component,
+                                                            String packageName) {
+        String output = "Starting: Intent { cmp=" + component + " }\nStatus: timeout\n";
+        return new ShellCommandHandler.ShellResult(1, output,
+                "Error: timeout waiting for " + packageName
+                        + " to become the resumed foreground activity\n");
     }
 
     private static ShellCommandHandler.ShellResult startOutput(ParsedArgs args,

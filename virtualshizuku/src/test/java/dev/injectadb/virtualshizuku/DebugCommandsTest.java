@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Tests for stage 3 debug/file shell commands. */
 public final class DebugCommandsTest {
@@ -27,17 +28,26 @@ public final class DebugCommandsTest {
                 "12-16 20:00:00.000 100 101 D/Target: hello",
                 "12-16 20:00:01.000 100 102 E/Other: error",
                 "1797424817981\t10230\t100\t101\tD\tTarget\tcom.example.a\thello2"));
+        final AtomicReference<VirtualContainer.ForegroundInfo> foreground =
+                new AtomicReference<>(new VirtualContainer.ForegroundInfo(
+                        "com.example.a", 111, true, 1000L));
 
         VirtualContainer container = new VirtualContainer() {
             public List<String> listVirtualPackages(String p) { return Arrays.asList("com.example.a"); }
             public boolean installPackage(String p, String apk) { return true; }
             public boolean setPackageFrozen(String p, String t, boolean f) { return true; }
-            public boolean forceStop(String p, String t) { return true; }
+            public boolean forceStop(String p, String t) {
+                foreground.set(new VirtualContainer.ForegroundInfo(
+                        "com.example.probe", 300, true, System.currentTimeMillis()));
+                return true;
+            }
             public boolean startActivity(String p, String t, String a) { return true; }
             @Override public boolean startActivity(String p, String t, String a,
                                                    java.util.Map<String, String> extras) {
                 startedExtras[0] = t;
                 startedExtras[1] = extras != null ? extras.get("mode") : null;
+                foreground.set(new VirtualContainer.ForegroundInfo(
+                        "com.example.a", 222, true, System.currentTimeMillis()));
                 return true;
             }
             public String topPackage() { return "com.example.a"; }
@@ -49,6 +59,7 @@ public final class DebugCommandsTest {
                 return real.startsWith(prefix) ? real.substring(prefix.length()) : real;
             }
             public String foregroundPackage() { return "com.example.a"; }
+            public VirtualContainer.ForegroundInfo foregroundInfo() { return foreground.get(); }
             public List<String> readVirtualLogs(String req, String target, int max) {
                 return new ArrayList<>(logs);
             }
@@ -162,6 +173,88 @@ public final class DebugCommandsTest {
                 shell.execute("x", "am start -W -S -n com.example.a/.Main "
                         + "--es mode text").stdout.contains("Status: ok")
                         && "text".equals(startedExtras[1]));
+
+        // A killed app's agent record may still say active=true and carry the
+        // old PID. -W must not accept it as the fresh target.
+        final AtomicReference<VirtualContainer.ForegroundInfo> staleForeground =
+                new AtomicReference<>(new VirtualContainer.ForegroundInfo(
+                        "com.example.a", 111, true, 1000L));
+        VirtualContainer staleContainer = new VirtualContainer() {
+            public List<String> listVirtualPackages(String p) { return Arrays.asList("com.example.a"); }
+            public boolean installPackage(String p, String apk) { return true; }
+            public boolean setPackageFrozen(String p, String t, boolean f) { return true; }
+            public boolean forceStop(String p, String t) {
+                staleForeground.set(new VirtualContainer.ForegroundInfo(
+                        "com.example.probe", 300, true, System.currentTimeMillis()));
+                return true;
+            }
+            public boolean startActivity(String p, String t, String a) {
+                staleForeground.set(new VirtualContainer.ForegroundInfo(
+                        "com.example.a", 111, true, 1000L));
+                return true;
+            }
+            public String topPackage() { return staleForeground.get().packageName; }
+            public String resolveShellPath(String p, String path) { return path; }
+            public VirtualContainer.ForegroundInfo foregroundInfo() {
+                return staleForeground.get();
+            }
+        };
+        long oldWait = ActivityCommand.startWaitTimeoutMs;
+        ActivityCommand.startWaitTimeoutMs = 400L;
+        try {
+            dev.injectadb.api.ShellCommandHandler.ShellResult timedOut =
+                    new VirtualShell(staleContainer, allowAll, null)
+                            .execute("x", "am start -W -S -n com.example.a/.Main");
+            check("am start -W rejects stale foreground agent",
+                    timedOut.exitCode != 0
+                            && timedOut.stdout.contains("Status: timeout")
+                            && timedOut.stderr.contains("timeout"));
+        } finally {
+            ActivityCommand.startWaitTimeoutMs = oldWait;
+        }
+
+        // The same stale record followed by the restarted process's fresh
+        // record must succeed only after the fresh one appears.
+        final AtomicReference<VirtualContainer.ForegroundInfo> delayedForeground =
+                new AtomicReference<>(new VirtualContainer.ForegroundInfo(
+                        "com.example.a", 111, true, 1000L));
+        final long[] startedAt = {0L};
+        VirtualContainer delayedContainer = new VirtualContainer() {
+            public List<String> listVirtualPackages(String p) { return Arrays.asList("com.example.a"); }
+            public boolean installPackage(String p, String apk) { return true; }
+            public boolean setPackageFrozen(String p, String t, boolean f) { return true; }
+            public boolean forceStop(String p, String t) {
+                delayedForeground.set(new VirtualContainer.ForegroundInfo(
+                        "com.example.probe", 300, true, System.currentTimeMillis()));
+                return true;
+            }
+            public boolean startActivity(String p, String t, String a) {
+                startedAt[0] = System.currentTimeMillis();
+                return true;
+            }
+            public String topPackage() { return delayedForeground.get().packageName; }
+            public String resolveShellPath(String p, String path) { return path; }
+            public VirtualContainer.ForegroundInfo foregroundInfo() {
+                if (startedAt[0] > 0
+                        && System.currentTimeMillis() - startedAt[0] >= 200L) {
+                    return new VirtualContainer.ForegroundInfo(
+                            "com.example.a", 222, true, System.currentTimeMillis());
+                }
+                return delayedForeground.get();
+            }
+        };
+        try {
+            ActivityCommand.startWaitTimeoutMs = 2000L;
+            long began = System.currentTimeMillis();
+            dev.injectadb.api.ShellCommandHandler.ShellResult fresh =
+                    new VirtualShell(delayedContainer, allowAll, null)
+                            .execute("x", "am start -W -S -n com.example.a/.Main");
+            check("am start -W waits for fresh target agent",
+                    fresh.exitCode == 0 && fresh.stdout.contains("Status: ok")
+                            && System.currentTimeMillis() - began >= 150L);
+        } finally {
+            ActivityCommand.startWaitTimeoutMs = oldWait;
+        }
         check("settings option ordering",
                 shell.execute("x", "settings --user 0 put global optkey optval").exitCode == 0
                         && shell.execute("x", "settings get global optkey").stdout.trim()

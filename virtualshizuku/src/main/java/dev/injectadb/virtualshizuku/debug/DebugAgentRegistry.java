@@ -1,5 +1,6 @@
 package dev.injectadb.virtualshizuku.debug;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,6 +51,22 @@ public final class DebugAgentRegistry {
             return new Entry(parts[0], pid, parts[2], active, updatedAt);
         } catch (NumberFormatException e) {
             return null;
+        }
+    }
+
+    /**
+     * Whether the virtual process that owns an entry still exists. Virtual
+     * app processes run under the host app's uid, so /proc/&lt;pid&gt; is
+     * visible from the bridge/daemon. Stale entries left behind by killed
+     * processes must not be treated as the current foreground app.
+     */
+    public static boolean isProcessAlive(int pid) {
+        if (pid <= 0) return false;
+        try {
+            if (!new File("/proc").isDirectory()) return true;
+            return new File("/proc/" + pid).exists();
+        } catch (Throwable ignored) {
+            return true;
         }
     }
 

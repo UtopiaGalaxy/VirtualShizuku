@@ -44,6 +44,10 @@ public final class DebugAgentRegistryTest {
         check("no target falls back to latest",
                 DebugAgentRegistry.select(Arrays.asList(olderInactive, newInactive), "")
                         == newInactive);
+        check("live process accepted",
+                DebugAgentRegistry.isProcessAlive((int) ProcessHandle.current().pid()));
+        check("dead pid rejected",
+                !DebugAgentRegistry.isProcessAlive(Integer.MAX_VALUE));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURES");
