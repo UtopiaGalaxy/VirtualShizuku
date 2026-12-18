@@ -71,6 +71,10 @@ public final class ActivityCommand extends SchemaCommand {
             // dying process's stale registration.
             int previousPid = activities.foregroundPid();
             activities.forceStop(requestingPackage, packageName);
+            // Bcore kills the old virtual process asynchronously. Launching
+            // in the same instant can target the dying process and leave no
+            // new process behind, so let the kill settle before restarting.
+            sleepForRestart();
             boolean started = activities.start(requestingPackage, packageName,
                     activityClass, stringExtras(rawArgs));
             if (!started) return error("Error: Activity not started\n");
@@ -105,18 +109,26 @@ public final class ActivityCommand extends SchemaCommand {
         long deadline = System.currentTimeMillis() + 8000L;
         while (System.currentTimeMillis() < deadline) {
             String top = activities.topPackage();
-            int pid = activities.foregroundPid();
             if (targetPackage.equals(top)) {
+                int pid = activities.foregroundPid();
                 if (!restarted || pid <= 0 || previousPid <= 0 || pid != previousPid) {
                     return;
                 }
             }
             try {
-                Thread.sleep(50L);
+                Thread.sleep(100L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
+        }
+    }
+
+    private static void sleepForRestart() {
+        try {
+            Thread.sleep(300L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
