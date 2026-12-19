@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.VirtualPackageStateStore;
 
 
 
@@ -374,6 +375,11 @@ public class ComponentResolver {
                 return null;
             }
             ServiceInfo si = PackageManagerCompat.generateServiceInfo(service, mFlags, ps.readUserState(userId), userId);
+            if (si == null
+                    || VirtualPackageStateStore.isHidden(si.packageName, userId)
+                    || VirtualPackageStateStore.isFrozen(si.packageName, userId)) {
+                return null;
+            }
 
             final ResolveInfo res = new ResolveInfo();
             res.serviceInfo = si;
@@ -478,6 +484,11 @@ public class ComponentResolver {
             }
             ActivityInfo ai =
                     PackageManagerCompat.generateActivityInfo(activity, mFlags, ps.readUserState(userId), userId);
+            if (ai == null
+                    || VirtualPackageStateStore.isHidden(ai.packageName, userId)
+                    || VirtualPackageStateStore.isFrozen(ai.packageName, userId)) {
+                return null;
+            }
 
             final ResolveInfo res = new ResolveInfo();
             res.activityInfo = ai;
@@ -597,6 +608,11 @@ public class ComponentResolver {
             }
 
             ProviderInfo pi = PackageManagerCompat.generateProviderInfo(provider, mFlags, ps.readUserState(userId), userId);
+            if (pi == null
+                    || VirtualPackageStateStore.isHidden(pi.packageName, userId)
+                    || VirtualPackageStateStore.isFrozen(pi.packageName, userId)) {
+                return null;
+            }
             final ResolveInfo res = new ResolveInfo();
             res.providerInfo = pi;
             if ((mFlags & PackageManager.GET_RESOLVED_FILTER) != 0) {

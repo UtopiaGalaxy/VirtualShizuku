@@ -426,6 +426,15 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 return top.niunaijun.blackbox.utils.VirtualShizukuCompat
                         .checkPermission((String) args[0], pkg);
             }
+            if (args.length >= 2 && args[0] instanceof String
+                    && args[1] instanceof String) {
+                Boolean explicit = top.niunaijun.blackbox.utils.VirtualPermissionStore
+                        .getExplicitState((String) args[1], (String) args[0]);
+                if (explicit != null) {
+                    return explicit ? PackageManager.PERMISSION_GRANTED
+                            : PackageManager.PERMISSION_DENIED;
+                }
+            }
             return method.invoke(who, args);
         }
     }
@@ -478,6 +487,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             ComponentName componentName = (ComponentName) args[0];
             String packageName = componentName.getPackageName();
+            if (top.niunaijun.blackbox.utils.VirtualPackageStateStore.isFrozen(
+                    packageName, BActivityThread.getUserId())) {
+                return PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER;
+            }
             ApplicationInfo applicationInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName,0, BActivityThread.getUserId());
 
 
@@ -504,6 +517,13 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
+
+            Boolean explicit = top.niunaijun.blackbox.utils.VirtualPermissionStore
+                    .getExplicitState(packageName, permission);
+            if (explicit != null) {
+                return explicit ? PackageManager.PERMISSION_GRANTED
+                        : PackageManager.PERMISSION_DENIED;
+            }
 
             if (isSensitivePermission(permission) && silentGrantEnabled()) {
                 Slog.d(TAG, "CheckPermission: silently granting " + permission);
@@ -542,6 +562,13 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (String) args[0];
             String packageName = (String) args[1];
+
+            Boolean explicit = top.niunaijun.blackbox.utils.VirtualPermissionStore
+                    .getExplicitState(packageName, permission);
+            if (explicit != null) {
+                return explicit ? PackageManager.PERMISSION_GRANTED
+                        : PackageManager.PERMISSION_DENIED;
+            }
 
             if (isSensitivePermission(permission) && silentGrantEnabled()) {
                 Slog.d(TAG, "CheckSelfPermission: silently granting " + permission);

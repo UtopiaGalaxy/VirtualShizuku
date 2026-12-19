@@ -10,11 +10,13 @@ import black.android.app.BRAppOpsManager;
 import black.android.os.BRServiceManager;
 import black.com.android.internal.app.BRIAppOpsServiceStub;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.VirtualAppOpsStore;
 
 
 public class IAppOpsManagerProxy extends BinderInvocationStub {
@@ -44,6 +46,15 @@ public class IAppOpsManagerProxy extends BinderInvocationStub {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         String methodName = method.getName();
+
+        // Explicit shell/manager writes win over the compatibility
+        // auto-grant below so appops set allow/ignore/deny is observable by
+        // the virtual app.
+        try {
+            Integer stored = storedMode(methodName, args);
+            if (stored != null) return stored;
+        } catch (Throwable ignored) {
+        }
 
         // "Disguised GRANTED" is a per app setting. When it is off, sensitive operations are
         // forwarded to the real system service so the normal permission state applies.
@@ -268,6 +279,55 @@ public class IAppOpsManagerProxy extends BinderInvocationStub {
             return name != null ? name.toString() : null;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private static Integer storedMode(String methodName, Object[] args) {
+        if (args == null || args.length == 0) return null;
+        if (methodName.startsWith("finish") || methodName.equals("checkPackage")) {
+            return null;
+        }
+        if (!(methodName.startsWith("check") || methodName.startsWith("note")
+                || methodName.startsWith("start"))) {
+            return null;
+        }
+        String opName = null;
+        String packageName = null;
+        for (Object arg : args) {
+            if (arg instanceof Integer) {
+                int value = (Integer) arg;
+                if (value < 0 || value > 1000) continue;
+                String name = getOpPublicName(value);
+                if (name != null && opName == null) opName = name;
+            } else if (arg instanceof String) {
+                String value = (String) arg;
+                if (packageName == null && value.indexOf('.') > 0) {
+                    packageName = value;
+                }
+            }
+        }
+        if (opName == null || packageName == null) return null;
+        int userId;
+        try {
+            userId = BActivityThread.getUserId();
+        } catch (Throwable ignored) {
+            userId = 0;
+        }
+        String mode = VirtualAppOpsStore.getMode(packageName, opName, userId);
+        if (mode == null) return null;
+        switch (mode) {
+            case "allow":
+                return AppOpsManager.MODE_ALLOWED;
+            case "ignore":
+                return AppOpsManager.MODE_IGNORED;
+            case "deny":
+                return AppOpsManager.MODE_ERRORED;
+            case "foreground":
+                return AppOpsManager.MODE_FOREGROUND;
+            case "default":
+                return AppOpsManager.MODE_DEFAULT;
+            default:
+                return null;
         }
     }
 }

@@ -5,10 +5,20 @@ import dev.injectadb.api.VirtualDiagnostics;
 import dev.injectadb.virtualshizuku.debug.DebugAgentRegistry;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Step 4 integration adapter: VirtualContainer backed by PixelBlackbox's
@@ -23,6 +33,30 @@ import java.util.List;
 public final class PixelBlackboxContainer implements VirtualContainer {
     private final Object core; // top.niunaijun.blackbox.BlackBoxCore
     private final int userId;
+    private final AtomicInteger nextSessionId = new AtomicInteger(1);
+    private final Map<Integer, InstallSession> sessions = new ConcurrentHashMap<>();
+
+    private static final class InstallSession {
+        final int id;
+        final String packageName;
+        final int userId;
+        final boolean replace;
+        final boolean downgrade;
+        final boolean grantAll;
+        final File dir;
+        final Map<String, File> files = new LinkedHashMap<>();
+
+        InstallSession(int id, String packageName, int userId,
+                       boolean replace, boolean downgrade, boolean grantAll, File dir) {
+            this.id = id;
+            this.packageName = packageName;
+            this.userId = userId;
+            this.replace = replace;
+            this.downgrade = downgrade;
+            this.grantAll = grantAll;
+            this.dir = dir;
+        }
+    }
 
     public PixelBlackboxContainer(Object blackBoxCore, int userId) {
         this.core = blackBoxCore;
@@ -37,6 +71,38 @@ public final class PixelBlackboxContainer implements VirtualContainer {
             return null;
         }
     }
+
+    private static Object staticCall(String className, String name,
+                                     Class<?>[] types, Object... args) {
+        try {
+            Class<?> type = Class.forName(className);
+            Method method = type.getMethod(name, types);
+            return method.invoke(null, args);
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("staticCall " + className + "." + name + " failed: " + t);
+            return null;
+        }
+    }
+
+    private static boolean staticBoolean(String className, String name,
+                                         Class<?>[] types, Object... args) {
+        return Boolean.TRUE.equals(staticCall(className, name, types, args));
+    }
+
+    private static File staticFile(String className, String name,
+                                   Class<?>[] types, Object... args) {
+        Object result = staticCall(className, name, types, args);
+        return result instanceof File ? (File) result : null;
+    }
+
+    private static final String PACKAGE_STATE_STORE =
+            "top.niunaijun.blackbox.utils.VirtualPackageStateStore";
+    private static final String APP_OPS_STORE =
+            "top.niunaijun.blackbox.utils.VirtualAppOpsStore";
+    private static final String PERMISSION_STORE =
+            "top.niunaijun.blackbox.utils.VirtualPermissionStore";
+    private static final String ENVIRONMENT =
+            "top.niunaijun.blackbox.core.env.BEnvironment";
 
     private static Object field(Object target, String name) {
         if (target == null) return null;
@@ -85,18 +151,98 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public boolean uninstallPackage(String requestingPackage, String targetPackage) {
+        return uninstallPackage(requestingPackage, targetPackage, false);
+    }
+
+    @Override
+    public boolean uninstallPackage(String requestingPackage, String targetPackage,
+                                    boolean keepData) {
         if (!isInstalled(targetPackage)) return false;
-        call("uninstallPackageAsUser", new Class<?>[]{String.class, int.class},
-                targetPackage, userId);
-        return !isInstalled(targetPackage);
+        List<File[]> backups = new ArrayList<>();
+        if (keepData) {
+            for (File dir : packageDataDirs(targetPackage)) {
+                File backup = new File(dir.getParentFile(),
+                        "." + dir.getName() + ".keep." + System.nanoTime());
+                try {
+                    if (!moveFile(dir, backup)) {
+                        throw new IOException("rename failed for " + dir);
+                    }
+                    backups.add(new File[]{dir, backup});
+                } catch (Throwable t) {
+                    VirtualDiagnostics.log("uninstall -k backup failed: " + t);
+                    restoreBackups(backups);
+                    return false;
+                }
+            }
+        }
+        boolean success = false;
+        try {
+            call("uninstallPackageAsUser", new Class<?>[]{String.class, int.class},
+                    targetPackage, userId);
+            success = !isInstalled(targetPackage);
+        } finally {
+            restoreBackups(backups);
+        }
+        if (success) cleanupPackageState(targetPackage);
+        return success;
+    }
+
+    private List<File> packageDataDirs(String packageName) {
+        List<File> dirs = new ArrayList<>();
+        File data = staticFile(ENVIRONMENT, "getDataDir",
+                new Class<?>[]{String.class, int.class}, packageName, userId);
+        File de = staticFile(ENVIRONMENT, "getDeDataDir",
+                new Class<?>[]{String.class, int.class}, packageName, userId);
+        File external = staticFile(ENVIRONMENT, "getExternalDataDir",
+                new Class<?>[]{String.class, int.class}, packageName, userId);
+        for (File dir : new File[]{data, de, external}) {
+            if (dir != null && dir.exists()) dirs.add(dir);
+        }
+        return dirs;
+    }
+
+    private static void restoreBackups(List<File[]> backups) {
+        for (int i = backups.size() - 1; i >= 0; i--) {
+            File original = backups.get(i)[0];
+            File backup = backups.get(i)[1];
+            if (!backup.exists()) continue;
+            try {
+                if (original.exists()) {
+                    // The uninstall did not remove the original; keep it and
+                    // discard the duplicate backup.
+                    deleteRecursively(backup);
+                } else {
+                    if (!moveFile(backup, original)) {
+                        VirtualDiagnostics.log("uninstall -k restore failed for " + original);
+                    }
+                }
+            } catch (Throwable t) {
+                VirtualDiagnostics.log("uninstall -k restore failed: " + t);
+            }
+        }
+    }
+
+    private void cleanupPackageState(String packageName) {
+        staticCall(PACKAGE_STATE_STORE, "removePackage",
+                new Class<?>[]{String.class, int.class}, packageName, userId);
+        staticCall(APP_OPS_STORE, "removePackage",
+                new Class<?>[]{String.class, int.class}, packageName, userId);
+        staticCall(PERMISSION_STORE, "removePackage",
+                new Class<?>[]{String.class}, packageName);
     }
 
     @Override
     public boolean setPackageFrozen(String requestingPackage, String targetPackage, boolean frozen) {
-        // The container has no persistent enable/disable state exposed yet.
-        // forceStop() alone is not freeze semantics and reports a lie to the
-        // caller, so fail explicitly until the container API exists.
-        return false;
+        if (!isInstalled(targetPackage)) return false;
+        boolean written = staticBoolean(PACKAGE_STATE_STORE, "setFrozen",
+                new Class<?>[]{String.class, int.class, boolean.class},
+                targetPackage, userId, frozen);
+        if (!written) return false;
+        if (frozen) {
+            call("stopPackage", new Class<?>[]{String.class, int.class},
+                    targetPackage, userId);
+        }
+        return true;
     }
 
     @Override
@@ -159,14 +305,14 @@ public final class PixelBlackboxContainer implements VirtualContainer {
     @Override
     public boolean grantPermission(String requestingPackage, String targetPackage,
                                    String permission, boolean granted) {
-        try {
-            Class<?> store = Class.forName("top.niunaijun.blackbox.utils.VirtualPermissionStore");
-            Object r = store.getMethod("setGranted", String.class, String.class, boolean.class)
-                    .invoke(null, targetPackage, permission, granted);
-            return Boolean.TRUE.equals(r);
-        } catch (Throwable ignored) {
+        if (!isInstalled(targetPackage) || permission == null || permission.isEmpty()) {
             return false;
         }
+        List<String> requested = requestedPermissions(requestingPackage, targetPackage);
+        if (requested != null && !requested.contains(permission)) return false;
+        return staticBoolean(PERMISSION_STORE, "setGranted",
+                new Class<?>[]{String.class, String.class, boolean.class},
+                targetPackage, permission, granted);
     }
 
     @Override
@@ -210,8 +356,460 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public boolean setPackageHidden(String requestingPackage, String targetPackage, boolean hidden) {
-        // No public container API for the hidden flag yet; never fake it.
-        return false;
+        if (!isInstalled(targetPackage)) return false;
+        boolean written = staticBoolean(PACKAGE_STATE_STORE, "setHidden",
+                new Class<?>[]{String.class, int.class, boolean.class},
+                targetPackage, userId, hidden);
+        if (!written) return false;
+        if (hidden) {
+            call("stopPackage", new Class<?>[]{String.class, int.class},
+                    targetPackage, userId);
+        }
+        return true;
+    }
+
+    @Override
+    public PackageState packageState(String requestingPackage, String targetPackage) {
+        if (targetPackage == null || targetPackage.isEmpty()) {
+            return new PackageState(false, false, false);
+        }
+        boolean installed = isInstalled(targetPackage);
+        if (!installed) return new PackageState(false, false, false);
+        return new PackageState(true, !isPackageFrozen(requestingPackage, targetPackage),
+                isPackageHidden(requestingPackage, targetPackage));
+    }
+
+    @Override
+    public boolean isPackageInstalled(String requestingPackage, String targetPackage) {
+        return isInstalled(targetPackage);
+    }
+
+    @Override
+    public boolean isPackageFrozen(String requestingPackage, String targetPackage) {
+        return staticBoolean(PACKAGE_STATE_STORE, "isFrozen",
+                new Class<?>[]{String.class, int.class}, targetPackage, userId);
+    }
+
+    @Override
+    public boolean isPackageHidden(String requestingPackage, String targetPackage) {
+        return staticBoolean(PACKAGE_STATE_STORE, "isHidden",
+                new Class<?>[]{String.class, int.class}, targetPackage, userId);
+    }
+
+    @Override
+    public List<String> requestedPermissions(String requestingPackage, String targetPackage) {
+        Object pm = call("getBPackageManager", new Class<?>[0]);
+        if (pm == null) return null;
+        try {
+            Method getInfo = pm.getClass().getMethod("getPackageInfo",
+                    String.class, int.class, int.class);
+            Object info = getInfo.invoke(pm, targetPackage, 0x00001000, userId);
+            if (info == null) return Collections.emptyList();
+            Object requested = field(info, "requestedPermissions");
+            if (requested instanceof String[]) {
+                List<String> out = new ArrayList<>();
+                for (String permission : (String[]) requested) {
+                    if (permission != null) out.add(permission);
+                }
+                return out;
+            }
+            return Collections.emptyList();
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("requestedPermissions failed: " + t);
+            return null;
+        }
+    }
+
+    @Override
+    public boolean setAppOp(String requestingPackage, String targetPackage,
+                            String op, String mode) {
+        if (!isInstalled(targetPackage)) return false;
+        return staticBoolean(APP_OPS_STORE, "setMode",
+                new Class<?>[]{String.class, String.class, String.class, int.class},
+                targetPackage, op, mode, userId);
+    }
+
+    @Override
+    public String getAppOps(String requestingPackage, String targetPackage) {
+        if (!isInstalled(targetPackage)) return null;
+        Object result = staticCall(APP_OPS_STORE, "getOps",
+                new Class<?>[]{String.class, int.class}, targetPackage, userId);
+        if (!(result instanceof Map)) return null;
+        Map<?, ?> ops = (Map<?, ?>) result;
+        if (ops.isEmpty()) return "";
+        List<String> names = new ArrayList<>();
+        for (Object key : ops.keySet()) names.add(String.valueOf(key));
+        Collections.sort(names);
+        StringBuilder out = new StringBuilder();
+        for (String name : names) {
+            out.append(name).append(": ").append(ops.get(name)).append("\n");
+        }
+        return out.toString();
+    }
+
+    @Override
+    public boolean resetAppOp(String requestingPackage, String targetPackage, String op) {
+        if (!isInstalled(targetPackage)) return false;
+        if (op == null) {
+            return staticBoolean(APP_OPS_STORE, "resetAll",
+                    new Class<?>[]{String.class, int.class}, targetPackage, userId);
+        }
+        return staticBoolean(APP_OPS_STORE, "reset",
+                new Class<?>[]{String.class, String.class, int.class},
+                targetPackage, op, userId);
+    }
+
+    @Override
+    public boolean supportsInstallSessions() {
+        return true;
+    }
+
+    @Override
+    public int createInstallSession(String requestingPackage, String packageName,
+                                    boolean replace, boolean downgrade,
+                                    boolean grantAll, int userId) {
+        if (userId < 0) return -1;
+        File root = installSessionRoot();
+        if (root == null) return -1;
+        if (!root.exists() && !root.mkdirs()) return -1;
+        int id = nextSessionId.getAndIncrement();
+        File dir = new File(root, "session-" + id + "-" + System.nanoTime());
+        if (!dir.mkdirs()) return -1;
+        sessions.put(id, new InstallSession(id, packageName, userId,
+                replace, downgrade, grantAll, dir));
+        return id;
+    }
+
+    @Override
+    public boolean writeInstallSession(String requestingPackage, int sessionId,
+                                       String splitName, String apkPath) {
+        InstallSession session = sessions.get(sessionId);
+        if (session == null || apkPath == null || apkPath.isEmpty()) return false;
+        String name = sanitizeSplitName(splitName);
+        if (name == null) return false;
+        File source = new File(apkPath);
+        if (!source.isFile()) return false;
+        File target = new File(session.dir, name);
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            if (target.exists()) target.delete();
+            copyFile(source, target);
+            //noinspection ResultOfMethodCallIgnored
+            target.setReadOnly();
+            session.files.put(name, target);
+            return true;
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("writeInstallSession failed: " + t);
+            return false;
+        }
+    }
+
+    @Override
+    public boolean writeInstallSession(String requestingPackage, int sessionId,
+                                       String splitName, byte[] apkData) {
+        InstallSession session = sessions.get(sessionId);
+        if (session == null || apkData == null) return false;
+        String name = sanitizeSplitName(splitName);
+        if (name == null) return false;
+        File target = new File(session.dir, name);
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            if (target.exists()) target.delete();
+            writeBytes(target, apkData);
+            //noinspection ResultOfMethodCallIgnored
+            target.setReadOnly();
+            session.files.put(name, target);
+            return true;
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("writeInstallSession bytes failed: " + t);
+            return false;
+        }
+    }
+
+    @Override
+    public InstallSessionResult commitInstallSession(String requestingPackage, int sessionId) {
+        InstallSession session = sessions.get(sessionId);
+        if (session == null) {
+            return InstallSessionResult.failure("INSTALL_FAILED_INTERNAL_ERROR",
+                    "unknown install session");
+        }
+        try {
+            return commitSessionInternal(session);
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("commitInstallSession failed: " + t);
+            return InstallSessionResult.failure("INSTALL_FAILED_INTERNAL_ERROR",
+                    String.valueOf(t));
+        } finally {
+            sessions.remove(sessionId, session);
+            deleteRecursively(session.dir);
+        }
+    }
+
+    @Override
+    public boolean abandonInstallSession(String requestingPackage, int sessionId) {
+        InstallSession session = sessions.remove(sessionId);
+        if (session == null) return false;
+        deleteRecursively(session.dir);
+        return true;
+    }
+
+    private File installSessionRoot() {
+        File systemDir = staticFile(ENVIRONMENT, "getSystemDir", new Class<?>[0]);
+        if (systemDir == null) return null;
+        return new File(systemDir, "install_sessions");
+    }
+
+    private static String sanitizeSplitName(String splitName) {
+        String name = splitName == null ? "" : splitName.trim();
+        if (name.isEmpty()) name = "base.apk";
+        if (name.contains("/") || name.contains("\\") || name.contains("..")
+                || name.startsWith(".")) {
+            return null;
+        }
+        if (!name.endsWith(".apk")) name += ".apk";
+        return name;
+    }
+
+    private InstallSessionResult commitSessionInternal(InstallSession session) {
+        File base = session.files.get("base.apk");
+        if (base == null && session.files.size() == 1) {
+            base = session.files.values().iterator().next();
+        }
+        if (base == null || !base.isFile()) {
+            return InstallSessionResult.failure("INSTALL_FAILED_INVALID_APK",
+                    "missing base.apk");
+        }
+        Object baseInfo = archiveInfo(base.getAbsolutePath());
+        String packageName = archiveString(baseInfo, "packageName");
+        if (packageName == null || packageName.isEmpty()) {
+            return InstallSessionResult.failure("INSTALL_FAILED_INVALID_APK",
+                    "cannot parse base.apk");
+        }
+        if (session.packageName != null && !session.packageName.isEmpty()
+                && !session.packageName.equals(packageName)) {
+            return InstallSessionResult.failure("INSTALL_FAILED_INVALID_APK",
+                    "package name mismatch: expected " + session.packageName
+                            + ", got " + packageName);
+        }
+        int newVersion = archiveInt(baseInfo, "versionCode");
+        boolean installed = isInstalled(packageName);
+        if (installed) {
+            if (!session.replace) {
+                return InstallSessionResult.failure("INSTALL_FAILED_ALREADY_EXISTS",
+                        packageName);
+            }
+            int oldVersion = installedVersion(packageName);
+            if (!session.downgrade && newVersion < oldVersion) {
+                return InstallSessionResult.failure("INSTALL_FAILED_VERSION_DOWNGRADE",
+                        "new " + newVersion + " < old " + oldVersion);
+            }
+        }
+        for (Map.Entry<String, File> entry : session.files.entrySet()) {
+            File file = entry.getValue();
+            if (file.equals(base)) continue;
+            Object splitInfo = archiveInfo(file.getAbsolutePath());
+            // Host PackageManager cannot always describe a split APK in
+            // isolation (older releases expect the cluster directory). Only
+            // reject metadata that contradicts the base APK; the base parse
+            // remains the authoritative gate.
+            if (splitInfo != null) {
+                String splitPackage = archiveString(splitInfo, "packageName");
+                if (splitPackage != null && !packageName.equals(splitPackage)) {
+                    return InstallSessionResult.failure("INSTALL_FAILED_INVALID_APK",
+                            "invalid split " + entry.getKey());
+                }
+                int splitVersion = archiveInt(splitInfo, "versionCode");
+                if (splitVersion > 0 && newVersion > 0 && splitVersion != newVersion) {
+                    return InstallSessionResult.failure("INSTALL_FAILED_INVALID_APK",
+                            "split version mismatch: " + entry.getKey());
+                }
+            }
+        }
+        if (!installed) cleanupPackageState(packageName);
+        Object result = call("installPackageAsUser",
+                new Class<?>[]{File.class, int.class}, base, userId);
+        boolean success = result != null
+                && Boolean.TRUE.equals(field(result, "success"));
+        if (!success) {
+            String message = result == null ? "install returned null"
+                    : String.valueOf(field(result, "msg"));
+            return InstallSessionResult.failure(installErrorCode(message), message);
+        }
+        if (session.files.size() > 1) {
+            File appDir = staticFile(ENVIRONMENT, "getAppDir",
+                    new Class<?>[]{String.class}, packageName);
+            if (appDir == null) {
+                return InstallSessionResult.failure("INSTALL_FAILED_INTERNAL_ERROR",
+                        "app directory unavailable");
+            }
+            File splitDir = new File(appDir, "splits");
+            deleteRecursively(splitDir);
+            if (!splitDir.exists() && !splitDir.mkdirs()) {
+                return InstallSessionResult.failure("INSTALL_FAILED_INTERNAL_ERROR",
+                        "cannot create split directory");
+            }
+            File libDir = staticFile(ENVIRONMENT, "getAppLibDir",
+                    new Class<?>[]{String.class}, packageName);
+            for (Map.Entry<String, File> entry : session.files.entrySet()) {
+                File file = entry.getValue();
+                if (file.equals(base)) continue;
+                File target = new File(splitDir, entry.getKey());
+                try {
+                    copyFile(file, target);
+                    //noinspection ResultOfMethodCallIgnored
+                    target.setReadOnly();
+                    if (libDir != null) {
+                        staticCall("top.niunaijun.blackbox.utils.NativeUtils",
+                                "copyNativeLib",
+                                new Class<?>[]{File.class, File.class},
+                                file, libDir);
+                    }
+                } catch (Throwable t) {
+                    VirtualDiagnostics.log("split copy failed: " + t);
+                    return InstallSessionResult.failure("INSTALL_FAILED_INTERNAL_ERROR",
+                            "could not install split " + entry.getKey());
+                }
+            }
+        }
+        if (session.grantAll) {
+            Object requested = field(baseInfo, "requestedPermissions");
+            if (requested instanceof String[]) {
+                for (String permission : (String[]) requested) {
+                    if (permission == null || permission.isEmpty()) continue;
+                    if (!isRuntimePermission(permission)) continue;
+                    staticBoolean(PERMISSION_STORE, "setGranted",
+                            new Class<?>[]{String.class, String.class, boolean.class},
+                            packageName, permission, true);
+                }
+            }
+        }
+        return InstallSessionResult.success(packageName);
+    }
+
+    private Object archiveInfo(String apkPath) {
+        Object pm = call("getPackageManager", new Class<?>[0]);
+        if (pm == null) return null;
+        try {
+            Method method = pm.getClass().getMethod("getPackageArchiveInfo",
+                    String.class, int.class);
+            // PackageManager.GET_PERMISSIONS makes requestedPermissions
+            // available for the -g runtime-permission grant below.
+            return method.invoke(pm, apkPath, 0x00001000);
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("getPackageArchiveInfo failed: " + t);
+            return null;
+        }
+    }
+
+    private static String archiveString(Object info, String name) {
+        Object value = field(info, name);
+        return value instanceof String ? (String) value : null;
+    }
+
+    private static int archiveInt(Object info, String name) {
+        Object value = field(info, name);
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    private int installedVersion(String packageName) {
+        Object list = call("getInstalledPackages",
+                new Class<?>[]{int.class, int.class}, 0, userId);
+        if (!(list instanceof List)) return 0;
+        for (Object item : (List<?>) list) {
+            if (packageName.equals(field(item, "packageName"))) {
+                return archiveInt(item, "versionCode");
+            }
+        }
+        return 0;
+    }
+
+    private static String installErrorCode(String message) {
+        String msg = message == null ? "" : message.toLowerCase(java.util.Locale.US);
+        if (msg.contains("32-bit") || msg.contains("64-bit")
+                || msg.contains("does not support")) {
+            return "INSTALL_FAILED_NO_MATCHING_ABIS";
+        }
+        if (msg.contains("getpackagearchiveinfo") || msg.contains("parser apk")) {
+            return "INSTALL_FAILED_INVALID_APK";
+        }
+        return "INSTALL_FAILED_INTERNAL_ERROR";
+    }
+
+    /**
+     * -g mirrors adb/PackageManager: only dangerous (runtime) permissions are
+     * granted. Normal permissions are implicit and signature permissions must
+     * not be spoofed by a shell grant.
+     */
+    private boolean isRuntimePermission(String permission) {
+        Object pm = call("getPackageManager", new Class<?>[0]);
+        if (pm == null) return false;
+        try {
+            Method getInfo = pm.getClass().getMethod("getPermissionInfo",
+                    String.class, int.class);
+            Object info = getInfo.invoke(pm, permission, 0);
+            Object level = field(info, "protectionLevel");
+            return level instanceof Integer
+                    && (((Integer) level) & 0x0f) == 1; // PROTECTION_DANGEROUS
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) deleteRecursively(child);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+
+    private static void copyFile(File source, File target) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new IOException("cannot create directory " + parent);
+        }
+        try (InputStream in = new FileInputStream(source);
+             OutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+        }
+    }
+
+    private static boolean moveFile(File source, File target) {
+        if (source.renameTo(target)) return true;
+        try {
+            copyFile(source, target);
+            return deleteRecursivelyChecked(source);
+        } catch (IOException e) {
+            VirtualDiagnostics.log("moveFile failed: " + e);
+            return false;
+        }
+    }
+
+    private static boolean deleteRecursivelyChecked(File file) {
+        if (file == null || !file.exists()) return true;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (!deleteRecursivelyChecked(child)) return false;
+            }
+        }
+        return file.delete();
+    }
+
+    private static void writeBytes(File target, byte[] data) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new IOException("cannot create directory " + parent);
+        }
+        try (OutputStream out = new FileOutputStream(target)) {
+            out.write(data);
+        }
     }
 
     @Override
@@ -566,6 +1164,28 @@ public final class PixelBlackboxContainer implements VirtualContainer {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    @Override
+    public List<String> getPackageApkPaths(String requestingPackage, String targetPackage) {
+        List<String> out = new ArrayList<>();
+        try {
+            Object packageManager = call("getBPackageManager", new Class<?>[0]);
+            if (packageManager == null) return out;
+            Object info = packageManager.getClass()
+                    .getMethod("getApplicationInfo", String.class, int.class, int.class)
+                    .invoke(packageManager, targetPackage, 0, userId);
+            Object sourceDir = field(info, "sourceDir");
+            if (sourceDir instanceof String) out.add((String) sourceDir);
+            Object splitDirs = field(info, "splitSourceDirs");
+            if (splitDirs instanceof String[]) {
+                for (String split : (String[]) splitDirs) {
+                    if (split != null && !split.isEmpty()) out.add(split);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     @Override

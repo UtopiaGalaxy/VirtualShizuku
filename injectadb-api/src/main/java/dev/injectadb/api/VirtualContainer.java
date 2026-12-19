@@ -29,6 +29,45 @@ public interface VirtualContainer {
         }
     }
 
+    /** Read-only package state exposed to shell and Binder command handlers. */
+    final class PackageState {
+        public final boolean installed;
+        public final boolean enabled;
+        public final boolean hidden;
+
+        public PackageState(boolean installed, boolean enabled, boolean hidden) {
+            this.installed = installed;
+            this.enabled = enabled;
+            this.hidden = hidden;
+        }
+    }
+
+    /** Result of committing a staged install session. */
+    final class InstallSessionResult {
+        public final boolean success;
+        public final String packageName;
+        public final String errorCode;
+        public final String message;
+
+        private InstallSessionResult(boolean success, String packageName,
+                                     String errorCode, String message) {
+            this.success = success;
+            this.packageName = packageName;
+            this.errorCode = errorCode;
+            this.message = message;
+        }
+
+        public static InstallSessionResult success(String packageName) {
+            return new InstallSessionResult(true, packageName, null, null);
+        }
+
+        public static InstallSessionResult failure(String errorCode, String message) {
+            String code = errorCode == null || errorCode.isEmpty()
+                    ? "INSTALL_FAILED_INTERNAL_ERROR" : errorCode;
+            return new InstallSessionResult(false, null, code, message);
+        }
+    }
+
     List<String> listVirtualPackages(String requestingPackage);
 
     boolean installPackage(String requestingPackage, String apkPath);
@@ -81,9 +120,32 @@ public interface VirtualContainer {
         return null;
     }
 
+    /**
+     * All APK paths (base first, then split APKs) for pm path. The default
+     * preserves legacy single-APK containers.
+     */
+    default java.util.List<String> getPackageApkPaths(String requestingPackage,
+                                                      String targetPackage) {
+        String base = getPackageApkPath(requestingPackage, targetPackage);
+        if (base == null) return java.util.Collections.emptyList();
+        java.util.List<String> paths = new java.util.ArrayList<>();
+        paths.add(base);
+        return paths;
+    }
+
     // --- Extended surface (steps 5-9). Default: unsupported. ---
 
     default boolean uninstallPackage(String requestingPackage, String targetPackage) { return false; }
+
+    /**
+     * Uninstall a package. When {@code keepData} is true the app's private and
+     * external data directories must survive so a later reinstall can read
+     * them back.
+     */
+    default boolean uninstallPackage(String requestingPackage, String targetPackage,
+                                     boolean keepData) {
+        return !keepData && uninstallPackage(requestingPackage, targetPackage);
+    }
 
     default boolean grantPermission(String requestingPackage, String targetPackage,
                                     String permission, boolean granted) { return false; }
@@ -98,6 +160,39 @@ public interface VirtualContainer {
     default boolean setPackageHidden(String requestingPackage, String targetPackage,
                                      boolean hidden) { return false; }
 
+    /**
+     * Authoritative package state when the container can provide it. Returning
+     * null means the container only implements the legacy list/mutation API
+     * and callers should fall back to their in-process view.
+     */
+    default PackageState packageState(String requestingPackage, String targetPackage) {
+        return null;
+    }
+
+    /** Whether a package is installed, including packages hidden from normal lists. */
+    default boolean isPackageInstalled(String requestingPackage, String targetPackage) {
+        return targetPackage != null
+                && listVirtualPackages(requestingPackage).contains(targetPackage);
+    }
+
+    default boolean isPackageFrozen(String requestingPackage, String targetPackage) {
+        return false;
+    }
+
+    default boolean isPackageHidden(String requestingPackage, String targetPackage) {
+        return false;
+    }
+
+    /**
+     * Permissions requested by the APK manifest, or null when the container
+     * cannot report them. The shell uses this to reject pm grant/revoke for a
+     * permission the target did not ask for.
+     */
+    default java.util.List<String> requestedPermissions(String requestingPackage,
+                                                        String targetPackage) {
+        return null;
+    }
+
     default boolean startService(String requestingPackage, String targetPackage,
                                  String serviceClass) { return false; }
 
@@ -109,6 +204,51 @@ public interface VirtualContainer {
     default boolean setProfileOwner(String requestingPackage, String component) { return false; }
 
     default boolean setAdminActive(String requestingPackage, String component, boolean active) {
+        return false;
+    }
+
+    // --- Install sessions (phase 2.2). Default: unsupported. ---
+
+    default boolean supportsInstallSessions() { return false; }
+
+    /**
+     * Create a staged install session. Returns a positive session id, or -1
+     * when sessions are unsupported or creation failed.
+     */
+    default int createInstallSession(String requestingPackage, String packageName,
+                                     boolean replace, boolean downgrade,
+                                     boolean grantAll, int userId) {
+        return -1;
+    }
+
+    /**
+     * Stage one APK (base or split) for a session. {@code apkPath} is already
+     * resolved to a container-visible path and {@code splitName} is the adb
+     * split name (for example {@code base.apk} or {@code config.arm64_v8a}).
+     */
+    default boolean writeInstallSession(String requestingPackage, int sessionId,
+                                        String splitName, String apkPath) {
+        return false;
+    }
+
+    /** Stage one APK supplied on stdin (for example {@code pm install-write ... -}). */
+    default boolean writeInstallSession(String requestingPackage, int sessionId,
+                                        String splitName, byte[] apkData) {
+        return false;
+    }
+
+    /** Validate and install all APKs staged in the session, then clean it up. */
+    default InstallSessionResult commitInstallSession(String requestingPackage, int sessionId) {
+        return InstallSessionResult.failure("INSTALL_FAILED_INTERNAL_ERROR",
+                "install sessions are not supported by this container");
+    }
+
+    default boolean abandonInstallSession(String requestingPackage, int sessionId) {
+        return false;
+    }
+
+    /** Remove one or all stored AppOps modes for a package. */
+    default boolean resetAppOp(String requestingPackage, String targetPackage, String op) {
         return false;
     }
 

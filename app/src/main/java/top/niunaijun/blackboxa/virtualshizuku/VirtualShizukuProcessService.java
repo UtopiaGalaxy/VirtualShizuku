@@ -467,7 +467,14 @@ public class VirtualShizukuProcessService extends Service {
             // visible, like a fresh shell-uid process.
             ClassLoader parentLoader = ClassLoader.getSystemClassLoader().getParent();
             if (parentLoader == null) parentLoader = ClassLoader.getSystemClassLoader();
-            DexClassLoader loader = new DexClassLoader(info.sourceDir,
+            StringBuilder dexPath = new StringBuilder(info.sourceDir);
+            String[] splits = top.niunaijun.blackbox.core.system.pm.PackageManagerCompat
+                    .getSplitApkPaths(pkg);
+            for (String split : splits) {
+                if (dexPath.length() > 0) dexPath.append(File.pathSeparator);
+                dexPath.append(split);
+            }
+            DexClassLoader loader = new DexClassLoader(dexPath.toString(),
                     optimized.getAbsolutePath(), info.nativeLibraryDir,
                     parentLoader);
             Class<?> clazz = Class.forName(className, true, loader);

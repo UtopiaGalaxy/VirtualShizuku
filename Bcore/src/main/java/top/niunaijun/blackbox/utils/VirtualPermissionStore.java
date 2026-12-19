@@ -64,6 +64,36 @@ public final class VirtualPermissionStore {
         return Boolean.parseBoolean(load().getProperty(key(packageName, permission), "false"));
     }
 
+    /**
+     * Tri-state lookup: TRUE means an explicit grant exists, FALSE means an
+     * explicit revoke exists, and null means the permission was never set.
+     * Proxies use this to distinguish an explicit revoke from the absence of
+     * a grant, so compatibility auto-grants cannot override pm revoke.
+     */
+    public static synchronized Boolean getExplicitState(String packageName, String permission) {
+        if (packageName == null || permission == null) return null;
+        String value = load().getProperty(key(packageName, permission));
+        return value == null ? null : Boolean.parseBoolean(value);
+    }
+
+    public static boolean isExplicitlyDenied(String packageName, String permission) {
+        return Boolean.FALSE.equals(getExplicitState(packageName, permission));
+    }
+
+    /** Drop all grants for an uninstalled package. */
+    public static synchronized void removePackage(String packageName) {
+        if (packageName == null || packageName.isEmpty()) return;
+        java.util.Properties props = load();
+        String prefix = packageName + "|";
+        java.util.ArrayList<String> names = new java.util.ArrayList<>();
+        for (String name : props.stringPropertyNames()) {
+            if (name.startsWith(prefix)) names.add(name);
+        }
+        if (names.isEmpty()) return;
+        for (String name : names) props.remove(name);
+        save(props);
+    }
+
     public static int checkPermission(String packageName, String permission) {
         return isGranted(packageName, permission)
                 ? PackageManager.PERMISSION_GRANTED

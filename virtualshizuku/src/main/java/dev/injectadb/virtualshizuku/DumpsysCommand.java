@@ -227,7 +227,9 @@ public final class DumpsysCommand extends SchemaCommand {
     private static ShellCommandHandler.ShellResult appOps(VirtualSystemServices services, String requestingPackage, ParsedArgs rest) {
         String target = rest.positional(0);
         if (target == null) return ok(new DumpWriter().heading("No operations."));
-        return ok(new DumpWriter().raw(services.appOps.get(requestingPackage, target)));
+        String ops = services.appOps.get(requestingPackage, target);
+        if (ops == null) return error("Package " + target + " not found or appops unavailable\n");
+        return ok(new DumpWriter().raw(ops.isEmpty() ? "No operations.\n" : ops));
     }
 
     private static ShellCommandHandler.ShellResult meminfo(VirtualSystemServices services, ParsedArgs rest) {

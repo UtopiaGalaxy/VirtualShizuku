@@ -9,17 +9,24 @@ build environment and a device.
 - Step 4 integration: `integration-pixelblackbox/PixelBlackboxContainer`
   is the single adapter source, included by the app build. Lifecycle
   registration, binder delivery, permission prompt UI and grant
-  persistence are wired. The foreground-package feed from ActivityStack
-  is still missing (`topPackage()` returns null). Persistent freeze/hide
-  have no container API yet and explicitly return failure instead of
-  reporting a false success; `pm install` uses the real File overload and
-  checks `InstallResult.success`, `pm uninstall` checks package state.
+  persistence are wired. The foreground-package feed comes from the debug
+  agent registry. Phase 2.1 adds persistent freeze/hide state shared
+  through Bcore's `VirtualPackageStateStore`; freezing stops the target
+  process and blocks launches, and hiding removes the package from Bcore
+  queries. Phase 2.2 adds installation sessions, split APK staging,
+  replace/downgrade validation, `-g` permission grants, and `-k`
+  data-preserving uninstall in the adapter.
 - Step 5 Virtual Shell completion: pm grant/revoke/hide/unhide/dump/
   uninstall, cmd appops/activity/input, appops get/set/reset,
   settings list, am startservice/broadcast, service list, wm size.
   `pm path` returns the container APK path. Container-side grant/AppOps/
-  hide/start-service/broadcast implementations are still absent, so those
-  commands fail honestly rather than faking success.
+  hide are now backed by Bcore's permission/AppOps/package state stores;
+  `pm grant/revoke` validates that the target is installed and requested
+  the permission. `appops get/set/reset` persist through
+  `VirtualAppOpsStore`; `appops write` and unsupported service operations
+  still fail honestly. `pm install-create/write/commit/abandon` and
+  `pm uninstall -k` are implemented; `suspend/unsuspend` currently share
+  the freeze state.
 - Step 6 transactRemote routing: `RemoteTransactRouter` dispatches by
   descriptor with policy + audit; unknown descriptors denied, never
   forwarded to real system services. Per-descriptor handlers that marshal

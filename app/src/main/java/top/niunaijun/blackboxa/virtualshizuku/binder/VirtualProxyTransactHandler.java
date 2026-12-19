@@ -217,21 +217,23 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
                     ? (String) args[0] : null;
             if (target == null || target.isEmpty()) return false;
             VirtualPackageService.Entry pkg = packages.entry(requestingPackage, target);
-            if (pkg == null) {
+            if (pkg == null && !packages.isInstalled(requestingPackage, target)) {
                 AidlParcelCodec.writeException(output,
                         new IllegalArgumentException("Unknown package: " + target));
                 append(reply, output);
                 return true;
             }
+            boolean system = pkg != null ? pkg.system
+                    : VirtualPackageService.ANDROID_PACKAGE.equals(target);
             if ("getApplicationEnabledSetting".equals(entry.methodName)) {
-                int state = packages.isEnabled(target)
+                int state = packages.isEnabled(requestingPackage, target)
                         ? STATE_ENABLED : STATE_DISABLED_USER;
                 AidlParcelCodec.writeReply(output, entry.method, state);
                 append(reply, output);
                 log("handled freeze-get target=" + target + " state=" + state);
                 return true;
             }
-            if (pkg.system) {
+            if (system) {
                 AidlParcelCodec.writeException(output, new SecurityException(
                         "Cannot freeze system package: " + target));
                 append(reply, output);

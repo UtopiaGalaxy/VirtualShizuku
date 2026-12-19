@@ -17,6 +17,8 @@ import android.content.res.AssetManager;
 import android.content.res.Resources;
 import android.os.Build;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -31,6 +33,9 @@ import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.entity.pm.InstallOption;
 import top.niunaijun.blackbox.utils.ArrayUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
+import top.niunaijun.blackbox.utils.Reflector;
+import top.niunaijun.blackbox.utils.VirtualPackageStateStore;
+import top.niunaijun.blackbox.utils.VirtualPermissionStore;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
@@ -54,7 +59,7 @@ public class PackageManagerCompat {
     }
 
     public static PackageInfo generatePackageInfo(BPackage p, int flags, long firstInstallTime, long lastUpdateTime, BPackageUserState state, int userId) {
-        if (!checkUseInstalledOrHidden(flags, state, p.applicationInfo)) {
+        if (!checkUseInstalledOrHidden(flags, state, p.applicationInfo, userId)) {
             return null;
         }
 
@@ -68,6 +73,20 @@ public class PackageManagerCompat {
 
         pi.firstInstallTime = firstInstallTime;
         pi.lastUpdateTime = lastUpdateTime;
+        String packageName = p.packageName != null ? p.packageName
+                : (p.applicationInfo != null ? p.applicationInfo.packageName : null);
+        String[] splitPaths = getSplitApkPaths(packageName);
+        if (splitPaths.length > 0) {
+            String[] splitNames = new String[splitPaths.length];
+            for (int i = 0; i < splitPaths.length; i++) {
+                String name = new java.io.File(splitPaths[i]).getName();
+                splitNames[i] = name.endsWith(".apk")
+                        ? name.substring(0, name.length() - 4) : name;
+            }
+            setField(pi, "splitNames", splitNames);
+            int[] splitVersionCodes = new int[splitNames.length];
+            setField(pi, "splitVersionCodes", splitVersionCodes);
+        }
         if (!p.requestedPermissions.isEmpty()) {
             String[] requestedPermissions = new String[p.requestedPermissions.size()];
             p.requestedPermissions.toArray(requestedPermissions);
@@ -181,11 +200,11 @@ public class PackageManagerCompat {
                 for (int i = 0; i < N; i++) {
                     final String perm = p.requestedPermissions.get(i);
                     pi.requestedPermissions[i] = perm;
-                    
-
-
-
-
+                    if (perm != null && VirtualPermissionStore.isGranted(
+                            packageName, perm)) {
+                        pi.requestedPermissionsFlags[i] =
+                                PackageInfo.REQUESTED_PERMISSION_GRANTED;
+                    }
                 }
             }
         }
@@ -216,7 +235,7 @@ public class PackageManagerCompat {
     }
 
     public static ActivityInfo generateActivityInfo(BPackage.Activity a, int flags, BPackageUserState state, int userId) {
-        if (!checkUseInstalledOrHidden(flags, state, a.info.applicationInfo)) {
+        if (!checkUseInstalledOrHidden(flags, state, a.info.applicationInfo, userId)) {
             return null;
         }
         
@@ -224,11 +243,13 @@ public class PackageManagerCompat {
         ai.metaData = a.metaData;
         ai.processName = BPackageManagerService.fixProcessName(ai.packageName, ai.processName);
         ai.applicationInfo = generateApplicationInfo(a.owner, flags, state, userId);
+        if (ai.applicationInfo == null) return null;
+        ai.enabled = ai.applicationInfo.enabled;
         return ai;
     }
 
     public static ServiceInfo generateServiceInfo(BPackage.Service s, int flags, BPackageUserState state, int userId) {
-        if (!checkUseInstalledOrHidden(flags, state, s.info.applicationInfo)) {
+        if (!checkUseInstalledOrHidden(flags, state, s.info.applicationInfo, userId)) {
             return null;
         }
         
@@ -236,11 +257,13 @@ public class PackageManagerCompat {
         si.metaData = s.metaData;
         si.processName = BPackageManagerService.fixProcessName(si.packageName, si.processName);
         si.applicationInfo = generateApplicationInfo(s.owner, flags, state, userId);
+        if (si.applicationInfo == null) return null;
+        si.enabled = si.applicationInfo.enabled;
         return si;
     }
 
     public static ProviderInfo generateProviderInfo(BPackage.Provider p, int flags, BPackageUserState state, int userId) {
-        if (!checkUseInstalledOrHidden(flags, state, p.info.applicationInfo)) {
+        if (!checkUseInstalledOrHidden(flags, state, p.info.applicationInfo, userId)) {
             return null;
         }
         
@@ -253,6 +276,8 @@ public class PackageManagerCompat {
             pi.uriPermissionPatterns = null;
         }
         pi.applicationInfo = generateApplicationInfo(p.owner, flags, state, userId);
+        if (pi.applicationInfo == null) return null;
+        pi.enabled = pi.applicationInfo.enabled;
         return pi;
     }
 
@@ -279,7 +304,7 @@ public class PackageManagerCompat {
     }
 
     public static ApplicationInfo generateApplicationInfo(BPackage p, int flags, BPackageUserState state, int userId) {
-        if (!checkUseInstalledOrHidden(flags, state, p.applicationInfo)) {
+        if (!checkUseInstalledOrHidden(flags, state, p.applicationInfo, userId)) {
             return null;
         }
         ApplicationInfo baseApplication;
@@ -305,6 +330,19 @@ public class PackageManagerCompat {
         ai.publicSourceDir = sourceDir;
         ai.sourceDir = sourceDir;
         ai.uid = p.mExtras.appId;
+        ai.enabled = !VirtualPackageStateStore.isFrozen(ai.packageName, userId);
+        String[] splitPaths = getSplitApkPaths(ai.packageName);
+        if (splitPaths.length > 0) {
+            String[] splitNames = new String[splitPaths.length];
+            for (int i = 0; i < splitPaths.length; i++) {
+                String name = new java.io.File(splitPaths[i]).getName();
+                splitNames[i] = name.endsWith(".apk")
+                        ? name.substring(0, name.length() - 4) : name;
+            }
+            BRApplicationInfoL.get(ai)._set_splitSourceDirs(splitPaths);
+            BRApplicationInfoL.get(ai)._set_splitPublicSourceDirs(splitPaths);
+            setField(ai, "splitNames", splitNames);
+        }
 
 
         if (BuildCompat.isL()) {
@@ -333,7 +371,7 @@ public class PackageManagerCompat {
     }
 
     private static boolean checkUseInstalledOrHidden(int flags, BPackageUserState state,
-                                                     ApplicationInfo appInfo) {
+                                                     ApplicationInfo appInfo, int userId) {
         if (AppSystemEnv.isBlackPackage(appInfo.packageName))
             return false;
         
@@ -341,6 +379,33 @@ public class PackageManagerCompat {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Split APKs are installed under the package's app directory. The base
+     * APK is copied to the package root by CopyExecutor; every additional
+     * split lives in {@code splits/} and is loaded by the runtime.
+     */
+    public static String[] getSplitApkPaths(String packageName) {
+        if (packageName == null || packageName.isEmpty()) return new String[0];
+        java.io.File dir = new java.io.File(BEnvironment.getAppDir(packageName), "splits");
+        java.io.File[] files = dir.listFiles();
+        if (files == null || files.length == 0) return new String[0];
+        List<String> paths = new ArrayList<>();
+        for (java.io.File file : files) {
+            if (file.isFile() && file.getName().endsWith(".apk")) {
+                paths.add(file.getAbsolutePath());
+            }
+        }
+        java.util.Collections.sort(paths);
+        return paths.toArray(new String[0]);
+    }
+
+    private static void setField(Object target, String name, Object value) {
+        try {
+            Reflector.on(target.getClass()).field(name).set(target, value);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void fixJar(ApplicationInfo info) {
@@ -369,6 +434,12 @@ public class PackageManagerCompat {
         if (ps != null) {
             AssetManager assets = BRAssetManager.get()._new();
             BRAssetManager.get(assets).addAssetPath(ps.pkg.baseCodePath);
+            for (String split : getSplitApkPaths(ps.pkg.packageName)) {
+                try {
+                    BRAssetManager.get(assets).addAssetPath(split);
+                } catch (Throwable ignored) {
+                }
+            }
             Resources hostRes = context.getResources();
             return new Resources(assets, hostRes.getDisplayMetrics(), hostRes.getConfiguration());
         }

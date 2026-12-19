@@ -67,6 +67,7 @@ import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.core.IOCore;
 import top.niunaijun.blackbox.core.NativeCore;
 import top.niunaijun.blackbox.core.env.VirtualRuntime;
+import top.niunaijun.blackbox.core.system.pm.PackageManagerCompat;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.entity.am.ReceiverData;
@@ -640,7 +641,13 @@ public class BActivityThread extends IBActivityThread.Stub {
             
             String sourceDir = appInfo.sourceDir;
             if (sourceDir != null) {
-                return new dalvik.system.PathClassLoader(sourceDir, ClassLoader.getSystemClassLoader());
+                StringBuilder classPath = new StringBuilder(sourceDir);
+                for (String split : PackageManagerCompat.getSplitApkPaths(appInfo.packageName)) {
+                    if (classPath.length() > 0) classPath.append(File.pathSeparator);
+                    classPath.append(split);
+                }
+                return new dalvik.system.PathClassLoader(classPath.toString(),
+                        ClassLoader.getSystemClassLoader());
             }
             
             

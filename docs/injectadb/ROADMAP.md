@@ -16,6 +16,10 @@
 - Command parser/router; `pm`, `am`, `cmd`, `settings`, `appops` subset
 - File path redirection (`/data/local/tmp`, `/sdcard/Android/data`, ...)
 - Acceptance: aShell-style app runs the core command set against virtual apps
+- Phase 2.1/2.2 implemented: real freeze/hide/AppOps/permission writes,
+  adb-style install sessions with base + split APKs, replace/downgrade
+  checks, `-g` grants, and `uninstall -k`. Device/emulator verification of
+  split resource/native loading and the app corpus remains.
 
 ## Phase 3 — System-service proxies
 - `ShizukuBinderWrapper` targets in compatibility-matrix order:

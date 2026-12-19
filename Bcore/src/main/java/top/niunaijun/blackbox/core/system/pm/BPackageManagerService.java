@@ -43,6 +43,7 @@ import top.niunaijun.blackbox.entity.pm.InstalledPackage;
 import top.niunaijun.blackbox.utils.AbiUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.VirtualPackageStateStore;
 import top.niunaijun.blackbox.utils.compat.PackageParserCompat;
 
 
@@ -90,6 +91,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ApplicationInfo getApplicationInfo(String packageName, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (VirtualPackageStateStore.isHidden(packageName, userId)) {
+            return null;
+        }
         if (Objects.equals(packageName, BlackBoxCore.getHostPkg())) {
             try {
                 return BlackBoxCore.getPackageManager().getApplicationInfo(packageName, flags);
@@ -176,7 +180,13 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public ProviderInfo resolveContentProvider(String authority, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
-        return mComponentResolver.queryProvider(authority, flags, userId);
+        ProviderInfo provider = mComponentResolver.queryProvider(authority, flags, userId);
+        if (provider != null
+                && (VirtualPackageStateStore.isHidden(provider.packageName, userId)
+                || VirtualPackageStateStore.isFrozen(provider.packageName, userId))) {
+            return null;
+        }
+        return provider;
     }
 
     @Override
@@ -265,6 +275,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public PackageInfo getPackageInfo(String packageName, int flags, int userId) {
         if (!sUserManager.exists(userId)) return null;
+        if (VirtualPackageStateStore.isHidden(packageName, userId)) {
+            return null;
+        }
         if (Objects.equals(packageName, BlackBoxCore.getHostPkg())) {
             try {
                 return BlackBoxCore.getPackageManager().getPackageInfo(packageName, flags);
@@ -295,6 +308,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (s != null) {
                 BPackageSettings ps = mPackages.get(component.getPackageName());
                 if (ps == null) return null;
+                if (VirtualPackageStateStore.isHidden(
+                        component.getPackageName(), userId)
+                        || VirtualPackageStateStore.isFrozen(
+                        component.getPackageName(), userId)) return null;
                 return PackageManagerCompat.generateServiceInfo(
                         s, flags, ps.readUserState(userId), userId);
             }
@@ -310,6 +327,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (a != null) {
                 BPackageSettings ps = mPackages.get(component.getPackageName());
                 if (ps == null) return null;
+                if (VirtualPackageStateStore.isHidden(
+                        component.getPackageName(), userId)
+                        || VirtualPackageStateStore.isFrozen(
+                        component.getPackageName(), userId)) return null;
                 return PackageManagerCompat.generateActivityInfo(
                         a, flags, ps.readUserState(userId), userId);
             }
@@ -326,6 +347,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (a != null) {
                 BPackageSettings ps = mPackages.get(component.getPackageName());
                 if (ps == null) return null;
+                if (VirtualPackageStateStore.isHidden(
+                        component.getPackageName(), userId)
+                        || VirtualPackageStateStore.isFrozen(
+                        component.getPackageName(), userId)) return null;
                 return PackageManagerCompat.generateActivityInfo(
                         a, flags, ps.readUserState(userId), userId);
             }
@@ -341,6 +366,10 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             if (p != null) {
                 BPackageSettings ps = mPackages.get(component.getPackageName());
                 if (ps == null) return null;
+                if (VirtualPackageStateStore.isHidden(
+                        component.getPackageName(), userId)
+                        || VirtualPackageStateStore.isFrozen(
+                        component.getPackageName(), userId)) return null;
                 return PackageManagerCompat.generateProviderInfo(
                         p, flags, ps.readUserState(userId), userId);
             }
@@ -366,12 +395,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             ArrayList<PackageInfo> list;
             list = new ArrayList<>(mPackages.size());
             for (BPackageSettings ps : mPackages.values()) {
-
-
-
-
-
-
+                if (VirtualPackageStateStore.isHidden(ps.pkg.packageName, userId)) {
+                    continue;
+                }
                 PackageInfo pi = getPackageInfo(ps.pkg.packageName, flags, userId);
                 if (pi != null) {
                     list.add(pi);
@@ -399,6 +425,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
 
 
+                if (VirtualPackageStateStore.isHidden(ps.pkg.packageName, userId)) {
+                    continue;
+                }
                 ApplicationInfo ai = PackageManagerCompat.generateApplicationInfo(ps.pkg, flags,
                         ps.readUserState(userId), userId);
                 if (ai != null) {
@@ -648,6 +677,9 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     private InstallResult installPackageAsUserLocked(String file, InstallOption option, int userId) {
         long l = System.currentTimeMillis();
         InstallResult result = new InstallResult();
+        // InstallResult defaults to success for legacy callers; an install
+        // that throws before completion must not report success.
+        result.success = false;
         File apkFile = null;
         try {
             if (!sUserManager.exists(userId)) {
@@ -714,6 +746,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             mComponentResolver.addAllComponents(bPackageSettings.pkg);
             mSettings.scanPackage(aPackage.packageName);
             onPackageInstalled(bPackageSettings.pkg.packageName, userId);
+            result.success = true;
             return result;
         } catch (Throwable t) {
             t.printStackTrace();

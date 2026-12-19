@@ -104,7 +104,44 @@ public final class ShimMain {
             }
             return files == 0;
         }
+        if ("pm".equals(cmd) || "package".equals(cmd)
+                || ("cmd".equals(cmd) && args.length > 1 && "package".equals(args[1]))) {
+            return packageCommandReadsStdin(args);
+        }
         return false;
+    }
+
+    /**
+     * pm install -S (no path) and pm install-write with '-' or an omitted
+     * path stream the APK over stdin. Keep the whitelist narrow so ordinary
+     * path-based installs never block waiting for stdin.
+     */
+    private static boolean packageCommandReadsStdin(String[] args) {
+        int sub = -1;
+        for (int i = 0; i < args.length; i++) {
+            if ("install".equals(args[i]) || "install-write".equals(args[i])) {
+                sub = i;
+                break;
+            }
+        }
+        if (sub < 0) return false;
+        boolean installWrite = "install-write".equals(args[sub]);
+        int positionals = 0;
+        for (int i = sub + 1; i < args.length; i++) {
+            String arg = args[i];
+            if (arg == null) continue;
+            if ("-".equals(arg)) return true;
+            if ("-S".equals(arg) || "-p".equals(arg) || "-i".equals(arg)
+                    || "--user".equals(arg) || "--install-location".equals(arg)
+                    || "--abi".equals(arg)) {
+                i++;
+                continue;
+            }
+            if (arg.startsWith("-") && arg.length() > 1) continue;
+            positionals++;
+        }
+        if (installWrite) return positionals <= 2;
+        return positionals == 0;
     }
 
     private static byte[] readStdin() {
