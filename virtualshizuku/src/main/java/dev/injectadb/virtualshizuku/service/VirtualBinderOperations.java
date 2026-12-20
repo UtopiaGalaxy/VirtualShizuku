@@ -88,6 +88,7 @@ public final class VirtualBinderOperations {
                 "killApplication", "killUid", "killAllBackgroundProcesses"}) {
             ams.put(method, Capability.APP_SCHEDULING);
         }
+        ams.put("startActivityAsUser", Capability.APP_SCHEDULING);
         all.put(RemoteTransactRouter.Descriptors.ACTIVITY_MANAGER,
                 Collections.unmodifiableMap(ams));
 
@@ -336,8 +337,65 @@ public final class VirtualBinderOperations {
                 }
                 return Result.ok(null);
             }
+            case "startActivityAsUser": {
+                Object intent = findIntentArg(a);
+                if (intent == null) {
+                    throw new IllegalArgumentException("Missing intent");
+                }
+                launchIntent(req, intent);
+                // ActivityManager.START_SUCCESS
+                return Result.ok(0);
+            }
             default:
                 return Result.unhandled();
+        }
+    }
+
+    private void launchIntent(String req, Object intent) {
+        String pkg = null;
+        String activityClass = null;
+        Object component = invokeNoArg(intent, "getComponent");
+        if (component != null) {
+            Object pkgValue = invokeNoArg(component, "getPackageName");
+            Object classValue = invokeNoArg(component, "getClassName");
+            if (pkgValue instanceof String) pkg = (String) pkgValue;
+            if (classValue instanceof String) activityClass = (String) classValue;
+        }
+        if (pkg == null || pkg.isEmpty()) {
+            Object pkgValue = invokeNoArg(intent, "getPackage");
+            if (pkgValue instanceof String) pkg = (String) pkgValue;
+        }
+        if (pkg == null || pkg.isEmpty()) {
+            throw new IllegalArgumentException("Missing intent package");
+        }
+        if (!services.packages.isInstalled(req, pkg)) {
+            throw new IllegalArgumentException("Unknown package: " + pkg);
+        }
+        if (!services.activities.start(req, pkg, activityClass)) {
+            throw new IllegalStateException("Failed to start activity: " + pkg);
+        }
+    }
+
+    private static Object findIntentArg(Object[] args) {
+        if (args == null) return null;
+        for (Object value : args) {
+            if (value == null) continue;
+            try {
+                value.getClass().getMethod("getComponent");
+                return value;
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Object invokeNoArg(Object target, String name) {
+        if (target == null) return null;
+        try {
+            Method method = target.getClass().getMethod(name);
+            return method.invoke(target);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

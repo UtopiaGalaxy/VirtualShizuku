@@ -2,6 +2,8 @@ package dev.injectadb.virtualshizuku.android.binder;
 
 import android.os.Parcel;
 import android.os.Parcelable;
+import android.os.IBinder;
+import android.os.IInterface;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -67,6 +69,12 @@ public final class AidlParcelCodec {
         if (type == null || type == void.class || type.isPrimitive()) return true;
         if (type == String.class) return true;
         if (Parcelable.class.isAssignableFrom(type)) return true;
+        // AIDL interface arguments (for example IApplicationThread or
+        // IBinder results) are written as strong binders. We only need to
+        // consume them when routing a transaction; handlers that need the
+        // binder receive null unless the exact IBinder type is requested.
+        if (IBinder.class.isAssignableFrom(type)
+                || IInterface.class.isAssignableFrom(type)) return true;
         if (type.isArray()) {
             Class<?> component = type.getComponentType();
             if (component.isPrimitive()) return true;
@@ -87,6 +95,11 @@ public final class AidlParcelCodec {
         if (type == short.class || type == Short.class) return (short) data.readInt();
         if (type == char.class || type == Character.class) return (char) data.readInt();
         if (type == String.class) return data.readString();
+        if (IBinder.class.isAssignableFrom(type)
+                || IInterface.class.isAssignableFrom(type)) {
+            IBinder binder = data.readStrongBinder();
+            return type == IBinder.class ? binder : null;
+        }
         if (Parcelable.class.isAssignableFrom(type)) {
             // AIDL writes Parcelable arguments with writeTypedObject: a
             // presence int followed by the Parcelable body, with no class

@@ -466,6 +466,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                     return explicit ? PackageManager.PERMISSION_GRANTED
                             : PackageManager.PERMISSION_DENIED;
                 }
+                if (top.niunaijun.blackbox.utils.VirtualPermissionStore
+                        .isOwnRequestedPermission((String) args[1],
+                                (String) args[0])) {
+                    return PackageManager.PERMISSION_GRANTED;
+                }
             }
             return method.invoke(who, args);
         }
@@ -584,6 +589,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 return PackageManager.PERMISSION_GRANTED;
             }
 
+            if (top.niunaijun.blackbox.utils.VirtualPermissionStore
+                    .isOwnRequestedPermission(packageName, permission)) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
             return method.invoke(who, args);
         }
     }
@@ -626,6 +636,11 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
             if (top.niunaijun.blackbox.utils.VirtualPermissionStore
                     .isGranted(packageName, permission)) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
+            if (top.niunaijun.blackbox.utils.VirtualPermissionStore
+                    .isOwnRequestedPermission(packageName, permission)) {
                 return PackageManager.PERMISSION_GRANTED;
             }
 

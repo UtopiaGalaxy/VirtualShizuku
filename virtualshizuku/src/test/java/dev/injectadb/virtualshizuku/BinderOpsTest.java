@@ -76,7 +76,8 @@ public final class BinderOpsTest {
         }
 
         public boolean startActivity(String p, String t, String a) {
-            return false;
+            log.add("start:" + t + ":" + a);
+            return packages.contains(t);
         }
 
         public String topPackage() {
@@ -269,6 +270,32 @@ public final class BinderOpsTest {
         public int getY() { return y; }
     }
 
+    public static final class FakeComponent {
+        final String pkg;
+        final String cls;
+
+        public FakeComponent(String pkg, String cls) {
+            this.pkg = pkg;
+            this.cls = cls;
+        }
+
+        public String getPackageName() { return pkg; }
+        public String getClassName() { return cls; }
+    }
+
+    public static final class FakeIntent {
+        final String pkg;
+        final FakeComponent component;
+
+        public FakeIntent(String pkg, String cls) {
+            this.pkg = pkg;
+            this.component = new FakeComponent(pkg, cls);
+        }
+
+        public FakeComponent getComponent() { return component; }
+        public String getPackage() { return pkg; }
+    }
+
     static boolean ok(Result r) {
         return r != null && r.handled && r.error == null;
     }
@@ -338,6 +365,9 @@ public final class BinderOpsTest {
         check("cap ams forceStop -> APP_SCHEDULING",
                 ops.capabilityFor(Descriptors.ACTIVITY_MANAGER, "forceStopPackage")
                         == Capability.APP_SCHEDULING);
+        check("cap ams startActivityAsUser -> APP_SCHEDULING",
+                ops.capabilityFor(Descriptors.ACTIVITY_MANAGER,
+                        "startActivityAsUser") == Capability.APP_SCHEDULING);
         check("cap wms display -> SETTINGS_WRITE",
                 ops.capabilityFor(Descriptors.WINDOW_MANAGER, "setForcedDisplaySize")
                         == Capability.SETTINGS_WRITE);
@@ -606,6 +636,24 @@ public final class BinderOpsTest {
                 container.forceStopped.contains("com.example.a")
                         && container.forceStopped.contains("com.example.b")
                         && !container.forceStopped.contains("android"));
+
+        container.log.clear();
+        okCase("am startActivityAsUser launches component",
+                ops.handle(REQ, d, "startActivityAsUser",
+                        new Object[]{null, "com.android.shell",
+                                new FakeIntent("com.example.a", "com.example.a.Main"),
+                                "com.example.a", null, null, 0, 0, null, null, 0}),
+                0);
+        check("am startActivityAsUser invoked container",
+                container.log.contains("start:com.example.a:com.example.a.Main"));
+        errorCase("am startActivityAsUser unknown package rejected",
+                ops.handle(REQ, d, "startActivityAsUser",
+                        new Object[]{null, "com.android.shell",
+                                new FakeIntent("com.nope", "com.nope.Main"),
+                                "com.nope", null, null, 0, 0, null, null, 0}));
+        errorCase("am startActivityAsUser missing intent rejected",
+                ops.handle(REQ, d, "startActivityAsUser",
+                        new Object[]{null, "com.android.shell"}));
 
         check("packagesForUid a",
                 services.packages.packagesForUid(REQ, 10001)

@@ -1,7 +1,9 @@
 package top.niunaijun.blackbox.utils;
 
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
 
+import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 
 /**
@@ -98,5 +100,30 @@ public final class VirtualPermissionStore {
         return isGranted(packageName, permission)
                 ? PackageManager.PERMISSION_GRANTED
                 : PackageManager.PERMISSION_DENIED;
+    }
+
+    /**
+     * Whether the package requests a permission in its own namespace
+     * (for example {@code <package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION}).
+     * Such a permission is declared and signature-protected by the package
+     * itself, so a virtual app is entitled to it even though the host uid
+     * does not own that signature permission.
+     */
+    public static boolean isOwnRequestedPermission(String packageName, String permission) {
+        if (packageName == null || packageName.isEmpty()
+                || permission == null || !permission.startsWith(packageName + ".")) {
+            return false;
+        }
+        try {
+            PackageInfo info = BlackBoxCore.getBPackageManager().getPackageInfo(
+                    packageName, PackageManager.GET_PERMISSIONS, BlackBoxCore.getUserId());
+            if (info != null && info.requestedPermissions != null) {
+                for (String requested : info.requestedPermissions) {
+                    if (permission.equals(requested)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 }

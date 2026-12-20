@@ -926,6 +926,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 return PackageManager.PERMISSION_GRANTED;
             }
 
+            // An app may request a signature permission declared by itself
+            // (AndroidX adds <package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+            // for RECEIVER_NOT_EXPORTED receivers). The host uid does not own
+            // that signature, so answer from the container's own package.
+            if (top.niunaijun.blackbox.utils.VirtualPermissionStore
+                    .isOwnRequestedPermission(BActivityThread.getAppPackageName(), permission)) {
+                Slog.d(TAG, "ActivityManager checkPermission: Granting own permission: "
+                        + permission);
+                return PackageManager.PERMISSION_GRANTED;
+            }
+
             return method.invoke(who, args);
         }
     }
