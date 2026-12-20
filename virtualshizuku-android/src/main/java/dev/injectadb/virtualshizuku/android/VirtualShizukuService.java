@@ -153,6 +153,10 @@ public final class VirtualShizukuService extends Binder {
                 Parcel inner = Parcel.obtain();
                 try {
                     inner.appendFrom(data, data.dataPosition(), data.dataAvail());
+                    // Parcel.appendFrom leaves the destination position at the
+                    // end of the copied data; AIDL handlers call
+                    // enforceInterface() first, which must start at offset 0.
+                    inner.setDataPosition(0);
                     boolean handled = false;
                     RemoteTransactRouter.Outcome outcome = null;
                     if (router != null && target != null) {
