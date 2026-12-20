@@ -1,10 +1,12 @@
 package top.niunaijun.blackboxa.view.launcher
 
+import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -37,6 +39,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.color.MaterialColors
@@ -68,11 +71,13 @@ class LauncherActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "LauncherActivity"
         private const val GRID_COLUMNS = 4
-        private const val MAX_CUSTOM_HOME_ITEMS = 16
-        private const val AUTO_HOME_APPS = 7
+        private const val HOME_PAGE_SIZE = GRID_COLUMNS * 4
+        private const val MAX_HOME_PAGES = 6
+        private const val MAX_CUSTOM_HOME_ITEMS = HOME_PAGE_SIZE * MAX_HOME_PAGES
+        private const val AUTO_HOME_APPS = HOME_PAGE_SIZE - 1
         private const val DOCK_MAX_ITEMS = 4
         private const val RELOAD_THROTTLE_MS = 800L
-        private const val AUTO_MENU_DELAY_MS = 2500L
+        private const val AUTO_MENU_DELAY_MS = 1500L
     }
 
     private lateinit var homeContainer: LinearLayout
@@ -81,9 +86,9 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var drawerList: RecyclerView
     private lateinit var drawerSearch: EditText
     private lateinit var drawerEmpty: TextView
-    private lateinit var homeGrid: RecyclerView
-    private lateinit var homeAdapter: HomeAdapter
-    private lateinit var homeTouchHelper: ItemTouchHelper
+    private lateinit var homePager: ViewPager2
+    private lateinit var homePageIndicator: LinearLayout
+    private lateinit var homePagerAdapter: HomePagerAdapter
     private lateinit var dockContainer: LinearLayout
     private lateinit var clockWidget: LinearLayout
     private lateinit var clockTime: TextView
@@ -96,6 +101,7 @@ class LauncherActivity : AppCompatActivity() {
 
     private val sandboxApps = ArrayList<LauncherApp>()
     private val pinnedApps = ArrayList<LauncherApp>()
+    private var pendingHomeFocusKey: String? = null
 
     private var drawerOpen = false
     private var lastLoadedAt = 0L
@@ -306,7 +312,8 @@ class LauncherActivity : AppCompatActivity() {
         drawerList = findViewById(R.id.drawerList)
         drawerSearch = findViewById(R.id.drawerSearch)
         drawerEmpty = findViewById(R.id.drawerEmpty)
-        homeGrid = findViewById(R.id.homeGrid)
+        homePager = findViewById(R.id.homePager)
+        homePageIndicator = findViewById(R.id.homePageIndicator)
         dockContainer = findViewById(R.id.dockContainer)
         clockWidget = findViewById(R.id.clockWidget)
         clockTime = findViewById(R.id.clockTime)
@@ -341,93 +348,21 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun setUpHome() {
         homeContainer.isLongClickable = true
-        homeAdapter = HomeAdapter()
-        homeGrid.layoutManager = GridLayoutManager(this, GRID_COLUMNS)
-        homeGrid.adapter = homeAdapter
-        homeGrid.itemAnimator = DefaultItemAnimator().apply {
-            moveDuration = 240L
-            addDuration = 220L
-            removeDuration = 180L
-            changeDuration = 220L
-            supportsChangeAnimations = false
+        homePagerAdapter = HomePagerAdapter()
+        homePager.adapter = homePagerAdapter
+        homePager.offscreenPageLimit = 1
+        homePager.setPageTransformer { page, position ->
+            val distance = abs(position).coerceIn(0f, 1f)
+            page.alpha = 1f - distance * 0.25f
+            val scale = 1f - distance * 0.06f
+            page.scaleX = scale
+            page.scaleY = scale
         }
-        homeTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
-                ItemTouchHelper.UP or ItemTouchHelper.DOWN or
-                        ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0) {
-            override fun onMove(recyclerView: RecyclerView,
-                                viewHolder: RecyclerView.ViewHolder,
-                                target: RecyclerView.ViewHolder): Boolean {
-                val from = viewHolder.bindingAdapterPosition
-                val to = target.bindingAdapterPosition
-                if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
-                // Keep the PixelBox settings entry pinned at the first position.
-                if (pinnedApps.firstOrNull()?.isSettings == true && (from == 0 || to == 0)) {
-                    return false
-                }
-                dragMoved = true
-                autoMenuHandler.removeCallbacks(autoMenuRunnable)
-                java.util.Collections.swap(pinnedApps, from, to)
-                homeAdapter.notifyItemMoved(from, to)
-                return true
-            }
-
-            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
-
-            override fun isLongPressDragEnabled(): Boolean = true
-
-            override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?,
-                                           actionState: Int) {
-                super.onSelectedChanged(viewHolder, actionState)
-                if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
-                val holder = viewHolder as? HomeAdapter.Holder ?: return
-                val app = holder.app() ?: return
-                dragStartApp = app
-                dragMoved = false
-                dragAutoMenuShown = false
-                autoMenuHandler.removeCallbacks(autoMenuRunnable)
-                autoMenuHandler.postDelayed(autoMenuRunnable, AUTO_MENU_DELAY_MS)
-                dragLiftView = holder.root
-                holder.root.animate().cancel()
-                holder.root.animate()
-                        .scaleX(1.08f)
-                        .scaleY(1.08f)
-                        .alpha(0.92f)
-                        .translationZ(dp(10).toFloat())
-                        .setDuration(140L)
-                        .setInterpolator(materialEaseOut)
-                        .withLayer()
-                        .start()
-                holder.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            }
-
-            override fun clearView(recyclerView: RecyclerView,
-                                   viewHolder: RecyclerView.ViewHolder) {
-                super.clearView(recyclerView, viewHolder)
-                autoMenuHandler.removeCallbacks(autoMenuRunnable)
-                dragLiftView = null
-                (viewHolder as? HomeAdapter.Holder)?.let { holder ->
-                    holder.root.animate()
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .alpha(1f)
-                            .translationZ(0f)
-                            .setDuration(220L)
-                            .setInterpolator(OvershootInterpolator(1.1f))
-                            .start()
-                }
-                persistHomeOrder()
-                val pendingMenu = dragStartApp
-                val moved = dragMoved
-                val autoShown = dragAutoMenuShown
-                dragStartApp = null
-                dragMoved = false
-                dragAutoMenuShown = false
-                if (pendingMenu != null && !moved && !autoShown) {
-                    homeGrid.post { showAppMenu(pendingMenu) }
-                }
+        homePager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                updatePageIndicator(position)
             }
         })
-        homeTouchHelper.attachToRecyclerView(homeGrid)
     }
 
     private fun applyWindowInsets() {
@@ -521,8 +456,27 @@ class LauncherActivity : AppCompatActivity() {
     // ---------------------------------------------------------------------------------------
 
     private fun buildHomeGrid() {
-        if (!::homeAdapter.isInitialized) return
-        homeAdapter.submit(pinnedApps, !homeEntrancePlayed)
+        if (!::homePagerAdapter.isInitialized) return
+        val pageCount = max(1, (pinnedApps.size + HOME_PAGE_SIZE - 1) / HOME_PAGE_SIZE)
+        homePagerAdapter.submit(pinnedApps, !homeEntrancePlayed)
+        if (homePager.currentItem >= pageCount) {
+            homePager.setCurrentItem(pageCount - 1, false)
+        }
+        rebuildPageIndicator(pageCount, homePager.currentItem)
+
+        val focusKey = pendingHomeFocusKey
+        pendingHomeFocusKey = null
+        if (focusKey != null) {
+            val index = pinnedApps.indexOfFirst { it.key == focusKey }
+            if (index >= 0) {
+                val targetPage = index / HOME_PAGE_SIZE
+                homePager.post {
+                    if (homePager.currentItem != targetPage) {
+                        homePager.setCurrentItem(targetPage, true)
+                    }
+                }
+            }
+        }
     }
 
     private fun persistHomeOrder() {
@@ -532,9 +486,130 @@ class LauncherActivity : AppCompatActivity() {
         if (stored != keys || !prefs.isCustomized()) prefs.savePinned(keys)
     }
 
-    private inner class HomeAdapter : RecyclerView.Adapter<HomeAdapter.Holder>() {
+    private fun rebuildPageIndicator(pageCount: Int, selected: Int) {
+        if (!::homePageIndicator.isInitialized) return
+        if (pageCount <= 1) {
+            homePageIndicator.removeAllViews()
+            homePageIndicator.visibility = View.GONE
+            return
+        }
+        homePageIndicator.visibility = View.VISIBLE
+        while (homePageIndicator.childCount > pageCount) {
+            homePageIndicator.removeViewAt(homePageIndicator.childCount - 1)
+        }
+        while (homePageIndicator.childCount < pageCount) {
+            val dot = View(this)
+            dot.layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+            homePageIndicator.addView(dot)
+        }
+        updatePageIndicator(selected)
+    }
 
-        private var items: List<LauncherApp> = emptyList()
+    private fun updatePageIndicator(selected: Int) {
+        if (!::homePageIndicator.isInitialized) return
+        if (homePageIndicator.visibility != View.VISIBLE) return
+        val activeColor = MaterialColors.getColor(homePageIndicator,
+                com.google.android.material.R.attr.colorOnSurface)
+        val inactiveColor = MaterialColors.getColor(homePageIndicator,
+                com.google.android.material.R.attr.colorOnSurfaceVariant)
+        for (i in 0 until homePageIndicator.childCount) {
+            val dot = homePageIndicator.getChildAt(i)
+            val lp = dot.layoutParams as LinearLayout.LayoutParams
+            val targetWidth = dp(if (i == selected) 20 else 8)
+            dot.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(4).toFloat()
+                setColor(if (i == selected) activeColor else inactiveColor)
+            }
+            dot.animate().cancel()
+            dot.animate()
+                    .alpha(if (i == selected) 1f else 0.55f)
+                    .setDuration(180L)
+                    .setInterpolator(materialEaseOut)
+                    .start()
+            if (lp.width != targetWidth) {
+                ValueAnimator.ofInt(lp.width.coerceAtLeast(1), targetWidth).apply {
+                    duration = 200L
+                    interpolator = materialEase
+                    addUpdateListener { animator ->
+                        lp.width = animator.animatedValue as Int
+                        dot.layoutParams = lp
+                    }
+                    start()
+                }
+            }
+        }
+    }
+
+    private inner class HomePagerAdapter :
+            RecyclerView.Adapter<HomePagerAdapter.PageHolder>() {
+
+        private var pages: MutableList<MutableList<LauncherApp>> = mutableListOf(mutableListOf())
+        private var playEntrance = false
+
+        inner class PageHolder(val recyclerView: RecyclerView) :
+                RecyclerView.ViewHolder(recyclerView) {
+            val adapter = HomePageAdapter()
+            var pageIndex = 0
+
+            init {
+                recyclerView.layoutManager = GridLayoutManager(this@LauncherActivity, GRID_COLUMNS)
+                recyclerView.itemAnimator = DefaultItemAnimator().apply {
+                    moveDuration = 240L
+                    addDuration = 220L
+                    removeDuration = 180L
+                    changeDuration = 220L
+                    supportsChangeAnimations = false
+                }
+                recyclerView.clipToPadding = false
+                recyclerView.isNestedScrollingEnabled = false
+                recyclerView.overScrollMode = View.OVER_SCROLL_NEVER
+                recyclerView.setPadding(dp(6), 0, dp(6), 0)
+                recyclerView.adapter = adapter
+                recyclerView.setOnLongClickListener {
+                    showHomeMenu()
+                    true
+                }
+                ItemTouchHelper(HomeDragCallback(this)).attachToRecyclerView(recyclerView)
+            }
+        }
+
+        fun submit(apps: List<LauncherApp>, animate: Boolean) {
+            pages = apps.chunked(HOME_PAGE_SIZE)
+                    .map { it.toMutableList() }
+                    .toMutableList()
+                    .ifEmpty { mutableListOf(mutableListOf()) }
+            playEntrance = animate
+            notifyDataSetChanged()
+        }
+
+        fun pageCount(): Int = pages.size
+
+        override fun onCreateViewHolder(parent: android.view.ViewGroup,
+                                        viewType: Int): PageHolder {
+            val recyclerView = RecyclerView(parent.context).apply {
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            return PageHolder(recyclerView)
+        }
+
+        override fun onBindViewHolder(holder: PageHolder, position: Int) {
+            holder.pageIndex = position
+            holder.adapter.submit(pages[position], playEntrance)
+        }
+
+        override fun getItemCount(): Int = pages.size
+    }
+
+    private inner class HomePageAdapter :
+            RecyclerView.Adapter<HomePageAdapter.Holder>() {
+
+        private var items: MutableList<LauncherApp> = mutableListOf()
         private var playEntrance = false
 
         inner class Holder(val root: View) : RecyclerView.ViewHolder(root) {
@@ -545,10 +620,16 @@ class LauncherActivity : AppCompatActivity() {
             fun app(): LauncherApp? = items.getOrNull(bindingAdapterPosition)
         }
 
-        fun submit(apps: List<LauncherApp>, animate: Boolean) {
+        fun submit(apps: MutableList<LauncherApp>, animate: Boolean) {
             items = apps
             playEntrance = animate
             notifyDataSetChanged()
+        }
+
+        fun moveItem(from: Int, to: Int) {
+            if (from !in items.indices || to !in items.indices) return
+            java.util.Collections.swap(items, from, to)
+            notifyItemMoved(from, to)
         }
 
         override fun onCreateViewHolder(parent: android.view.ViewGroup,
@@ -576,7 +657,7 @@ class LauncherActivity : AppCompatActivity() {
                         .translationY(0f)
                         .scaleX(1f)
                         .scaleY(1f)
-                        .setStartDelay((position * 24).toLong())
+                        .setStartDelay((position * 22).toLong())
                         .setDuration(300L)
                         .setInterpolator(materialEaseOut)
                         .withLayer()
@@ -590,6 +671,93 @@ class LauncherActivity : AppCompatActivity() {
             }
             holder.root.setOnClickListener {
                 launchApp(holder.app() ?: app)
+            }
+        }
+    }
+
+    private inner class HomeDragCallback(
+            private val pageHolder: HomePagerAdapter.PageHolder
+    ) : ItemTouchHelper.SimpleCallback(
+            ItemTouchHelper.UP or ItemTouchHelper.DOWN or
+                    ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0) {
+
+        override fun onMove(recyclerView: RecyclerView,
+                            viewHolder: RecyclerView.ViewHolder,
+                            target: RecyclerView.ViewHolder): Boolean {
+            val from = viewHolder.bindingAdapterPosition
+            val to = target.bindingAdapterPosition
+            if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
+            val start = pageHolder.pageIndex * HOME_PAGE_SIZE
+            val globalFrom = start + from
+            val globalTo = start + to
+            if (globalFrom >= pinnedApps.size || globalTo >= pinnedApps.size) return false
+            // Keep the PixelBox settings entry pinned at the first position.
+            if (pinnedApps.firstOrNull()?.isSettings == true
+                    && (globalFrom == 0 || globalTo == 0)) {
+                return false
+            }
+            dragMoved = true
+            autoMenuHandler.removeCallbacks(autoMenuRunnable)
+            java.util.Collections.swap(pinnedApps, globalFrom, globalTo)
+            pageHolder.adapter.moveItem(from, to)
+            return true
+        }
+
+        override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
+
+        override fun isLongPressDragEnabled(): Boolean = true
+
+        override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?,
+                                       actionState: Int) {
+            super.onSelectedChanged(viewHolder, actionState)
+            if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+            val holder = viewHolder as? HomePageAdapter.Holder ?: return
+            val app = holder.app() ?: return
+            dragStartApp = app
+            dragMoved = false
+            dragAutoMenuShown = false
+            autoMenuHandler.removeCallbacks(autoMenuRunnable)
+            autoMenuHandler.postDelayed(autoMenuRunnable, AUTO_MENU_DELAY_MS)
+            dragLiftView = holder.root
+            homePager.isUserInputEnabled = false
+            holder.root.animate().cancel()
+            holder.root.animate()
+                    .scaleX(1.08f)
+                    .scaleY(1.08f)
+                    .alpha(0.92f)
+                    .translationZ(dp(10).toFloat())
+                    .setDuration(140L)
+                    .setInterpolator(materialEaseOut)
+                    .withLayer()
+                    .start()
+            holder.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+
+        override fun clearView(recyclerView: RecyclerView,
+                               viewHolder: RecyclerView.ViewHolder) {
+            super.clearView(recyclerView, viewHolder)
+            autoMenuHandler.removeCallbacks(autoMenuRunnable)
+            dragLiftView = null
+            homePager.isUserInputEnabled = true
+            (viewHolder as? HomePageAdapter.Holder)?.let { holder ->
+                holder.root.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .translationZ(0f)
+                        .setDuration(220L)
+                        .setInterpolator(OvershootInterpolator(1.1f))
+                        .start()
+            }
+            persistHomeOrder()
+            val pendingMenu = dragStartApp
+            val moved = dragMoved
+            val autoShown = dragAutoMenuShown
+            dragStartApp = null
+            dragMoved = false
+            dragAutoMenuShown = false
+            if (pendingMenu != null && !moved && !autoShown) {
+                recyclerView.post { showAppMenu(pendingMenu) }
             }
         }
     }
@@ -989,6 +1157,7 @@ class LauncherActivity : AppCompatActivity() {
         val keys = pinnedApps.filterNot { it.isSettings }.map { it.key }.toMutableList()
         keys.add(app.key)
         prefs.savePinned(keys)
+        pendingHomeFocusKey = app.key
         loadApps()
         toast(getString(R.string.launcher_added_to_home, app.label))
     }
