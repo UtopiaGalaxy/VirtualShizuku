@@ -325,7 +325,39 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     public static class QueryIntentActivities extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Object raw = method.invoke(who, args);
+            Object raw;
+            try {
+                Intent intent = args.length > 0 && args[0] instanceof Intent
+                        ? (Intent) args[0] : null;
+                String queryPackage = null;
+                if (intent != null) {
+                    queryPackage = intent.getPackage();
+                    if (queryPackage == null && intent.getComponent() != null) {
+                        queryPackage = intent.getComponent().getPackageName();
+                    }
+                }
+                PackageInfo virtualPackage = queryPackage != null
+                        ? BlackBoxCore.getBPackageManager().getPackageInfo(
+                                queryPackage, 0, BlackBoxCore.getUserId())
+                        : null;
+                if (virtualPackage != null) {
+                    // Virtual-only packages are invisible to the host package
+                    // service. Resolve package-scoped queries against the
+                    // container so callers such as IceBox can tell that a
+                    // virtual app has a launcher icon (and can be launched).
+                    String resolvedType = MethodParameterUtils.getFirstParam(args, String.class);
+                    int flags = args.length > 2
+                            ? MethodParameterUtils.toInt(args[2]) : 0;
+                    List<ResolveInfo> virtualList =
+                            BlackBoxCore.getBPackageManager().queryIntentActivities(
+                                    intent, flags, resolvedType, BlackBoxCore.getUserId());
+                    raw = virtualList != null ? virtualList : new ArrayList<ResolveInfo>();
+                } else {
+                    raw = method.invoke(who, args);
+                }
+            } catch (Throwable t) {
+                raw = method.invoke(who, args);
+            }
             try {
                 if (!top.niunaijun.blackbox.privacy.PrivacyRuntime.isActive()
                         || !top.niunaijun.blackbox.privacy.PrivacyRuntime.policy().appListHidden) {
