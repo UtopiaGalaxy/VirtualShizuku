@@ -1,5 +1,55 @@
 # Release Notes - NewBlackbox
 
+## Version: 4.2.0 — Paged Home, Launcher Motion and IceBox Fixes (2026-12-20)
+
+### Launcher
+
+- **Multi-page home**: the home icon grid now uses a horizontal `ViewPager2`
+  with 16 apps per page and up to 6 pages. Adds page dots with animated
+  width/alpha, a subtle scale/fade page transition, automatic page creation
+  when adding apps beyond a full page, and jumping to the new app's page.
+- **Direct long-press drag**: long-pressing a home icon starts dragging
+  immediately. Neighbouring icons glide with a `DefaultItemAnimator`;
+  the lifted icon scales up with haptic feedback and springs back on drop.
+  PixelBox settings stays pinned at the first position and order is saved
+  automatically.
+- **Long-press menu timing**: holding a lifted icon without moving now opens
+  the Material app menu automatically after 1.5s; releasing earlier opens it
+  immediately, and dragging cancels the timer.
+- **Motion polish**: slower layered app-drawer rise (480ms) with deeper start
+  offset, Material easing for chrome and drawer transitions, staggered icon
+  and dock entrance animations, and refined press feedback.
+- **Home menu**: long-pressing an app or empty home space uses a Material
+  bottom sheet with actions (open, add/remove home, uninstall, settings, wall
+  paper, sort A-Z); uninstall confirmation uses Material dialogs.
+
+### Material UI and app lock
+
+- App Lock settings was rebuilt as a Material 3 screen with cards, switches,
+  buttons and outlined password fields.
+- App Lock's password screen now uses Material icon/input/button components
+  while keeping the calculator disguise.
+- Privacy settings dialogs were converted to `MaterialAlertDialogBuilder`;
+  fake coordinates and proxy configuration use outlined
+  `TextInputLayout` fields and Material radio buttons.
+- Privacy / VirtualShizuku app lists and app selection rows show app icons.
+- Added a **No Log** setting that stops host logcat capture and virtual app
+  debug/crash log file writing.
+
+### IceBox and Shizuku compatibility
+
+- Generated `ApplicationInfo` objects now carry `FLAG_INSTALLED`, fixing empty
+  IceBox app lists.
+- Package-scoped `queryIntentActivities` resolves virtual apps through the
+  container so launcher icons are reported correctly.
+- Shizuku `startActivityAsUser` is supported by the binder proxy; container
+  permission checks allow an app's own declared custom permissions, fixing
+  IceBox dynamic-receiver crashes and app launching after freeze.
+
+### Version
+
+- `versionCode` 420, `versionName` 4.2.0.
+
 ## Version: 4.1.0 — Binder Proxy Coverage and Interactive Shell (2026-12-20)
 
 ### Phase 2.3: Binder proxy coverage (`transactRemote`)
