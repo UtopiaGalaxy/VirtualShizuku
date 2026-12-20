@@ -12,11 +12,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -97,7 +99,12 @@ class LauncherActivity : AppCompatActivity() {
     private var lastLoadedAt = 0L
     private var showUserBadges = false
     private var homeEntrancePlayed = false
-    private var homeSortMode = false
+
+    private var dragStartApp: LauncherApp? = null
+    private var dragMoved = false
+
+    private val materialEase = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+    private val materialEaseOut = PathInterpolator(0f, 0f, 0.2f, 1f)
 
     private val clockHandler = Handler(Looper.getMainLooper())
 
@@ -218,23 +225,33 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun animateLauncherChrome() {
         clockWidget.alpha = 0f
-        clockWidget.translationY = -dp(8).toFloat()
+        clockWidget.translationY = -dp(14).toFloat()
+        clockWidget.scaleX = 0.94f
+        clockWidget.scaleY = 0.94f
         searchPill.alpha = 0f
-        searchPill.translationY = dp(12).toFloat()
+        searchPill.translationY = dp(18).toFloat()
+        searchPill.scaleX = 0.94f
+        searchPill.scaleY = 0.94f
 
         window.decorView.post {
             clockWidget.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(360L)
-                    .setInterpolator(DecelerateInterpolator())
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(420L)
+                    .setInterpolator(materialEaseOut)
+                    .withLayer()
                     .start()
             searchPill.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setStartDelay(80L)
-                    .setDuration(300L)
-                    .setInterpolator(DecelerateInterpolator())
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(90L)
+                    .setDuration(360L)
+                    .setInterpolator(materialEaseOut)
+                    .withLayer()
                     .start()
         }
     }
@@ -318,6 +335,7 @@ class LauncherActivity : AppCompatActivity() {
                 if (pinnedApps.firstOrNull()?.isSettings == true && (from == 0 || to == 0)) {
                     return false
                 }
+                dragMoved = true
                 java.util.Collections.swap(pinnedApps, from, to)
                 homeAdapter.notifyItemMoved(from, to)
                 return true
@@ -325,12 +343,50 @@ class LauncherActivity : AppCompatActivity() {
 
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
 
-            override fun isLongPressDragEnabled(): Boolean = false
+            override fun isLongPressDragEnabled(): Boolean = true
+
+            override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?,
+                                           actionState: Int) {
+                super.onSelectedChanged(viewHolder, actionState)
+                if (actionState != ItemTouchHelper.ACTION_STATE_DRAG) return
+                val holder = viewHolder as? HomeAdapter.Holder ?: return
+                val app = holder.app() ?: return
+                dragStartApp = app
+                dragMoved = false
+                holder.root.animate().cancel()
+                holder.root.animate()
+                        .scaleX(1.08f)
+                        .scaleY(1.08f)
+                        .alpha(0.92f)
+                        .translationZ(dp(10).toFloat())
+                        .setDuration(140L)
+                        .setInterpolator(materialEaseOut)
+                        .withLayer()
+                        .start()
+                holder.root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
 
             override fun clearView(recyclerView: RecyclerView,
                                    viewHolder: RecyclerView.ViewHolder) {
                 super.clearView(recyclerView, viewHolder)
+                (viewHolder as? HomeAdapter.Holder)?.let { holder ->
+                    holder.root.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .alpha(1f)
+                            .translationZ(0f)
+                            .setDuration(220L)
+                            .setInterpolator(OvershootInterpolator(1.1f))
+                            .start()
+                }
                 persistHomeOrder()
+                val pendingMenu = dragStartApp
+                val moved = dragMoved
+                dragStartApp = null
+                dragMoved = false
+                if (pendingMenu != null && !moved) {
+                    homeGrid.post { showAppMenu(pendingMenu) }
+                }
             }
         })
         homeTouchHelper.attachToRecyclerView(homeGrid)
@@ -447,6 +503,8 @@ class LauncherActivity : AppCompatActivity() {
             val icon: ImageView = root.findViewById(R.id.appIcon)
             val name: TextView = root.findViewById(R.id.appName)
             val badge: TextView = root.findViewById(R.id.userBadge)
+
+            fun app(): LauncherApp? = items.getOrNull(bindingAdapterPosition)
         }
 
         fun submit(apps: List<LauncherApp>, animate: Boolean) {
@@ -471,26 +529,23 @@ class LauncherActivity : AppCompatActivity() {
                     this@LauncherActivity, app, dp(56)))
             LauncherUserBadge.bind(holder.badge, app.userId, showUserBadges)
             holder.root.alpha = if (playEntrance) 0f else 1f
-            holder.root.translationY = if (playEntrance) dp(10).toFloat() else 0f
+            holder.root.translationY = if (playEntrance) dp(14).toFloat() else 0f
+            holder.root.scaleX = if (playEntrance) 0.86f else 1f
+            holder.root.scaleY = if (playEntrance) 0.86f else 1f
             if (playEntrance) {
                 holder.root.animate()
                         .alpha(1f)
                         .translationY(0f)
-                        .setStartDelay((position * 26).toLong())
-                        .setDuration(220L)
-                        .setInterpolator(DecelerateInterpolator())
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay((position * 24).toLong())
+                        .setDuration(300L)
+                        .setInterpolator(materialEaseOut)
+                        .withLayer()
                         .start()
             }
             holder.root.setOnClickListener {
-                if (!homeSortMode) launchApp(items.getOrNull(holder.bindingAdapterPosition) ?: app)
-            }
-            holder.root.setOnLongClickListener {
-                if (homeSortMode) {
-                    homeTouchHelper.startDrag(holder)
-                } else {
-                    showAppMenu(app)
-                }
-                true
+                launchApp(holder.app() ?: app)
             }
         }
     }
@@ -502,20 +557,9 @@ class LauncherActivity : AppCompatActivity() {
             return
         }
         dockContainer.visibility = View.VISIBLE
-        if (!homeEntrancePlayed) {
-            dockContainer.alpha = 0f
-            dockContainer.translationY = dp(10).toFloat()
-            dockContainer.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setStartDelay(160L)
-                    .setDuration(260L)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
-        }
         val inflater = LayoutInflater.from(this)
         val iconSize = dp(56)
-        for (app in dockApps) {
+        for ((index, app) in dockApps.withIndex()) {
             val item = inflater.inflate(R.layout.item_dock_app, dockContainer, false)
             val icon = item.findViewById<ImageView>(R.id.appIcon)
             val badge = item.findViewById<TextView>(R.id.userBadge)
@@ -532,6 +576,22 @@ class LauncherActivity : AppCompatActivity() {
                 true
             }
             dockContainer.addView(item)
+            if (!homeEntrancePlayed) {
+                item.alpha = 0f
+                item.translationY = dp(10).toFloat()
+                item.scaleX = 0.72f
+                item.scaleY = 0.72f
+                item.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setStartDelay(110L + index * 35L)
+                        .setDuration(320L)
+                        .setInterpolator(OvershootInterpolator(0.8f))
+                        .withLayer()
+                        .start()
+            }
         }
     }
 
@@ -548,19 +608,28 @@ class LauncherActivity : AppCompatActivity() {
         drawerContainer.animate().cancel()
         drawerContainer.visibility = View.VISIBLE
         drawerContainer.alpha = 0f
-        drawerContainer.translationY = dp(28).toFloat()
+        drawerContainer.translationY = dp(24).toFloat()
+        drawerContainer.scaleX = 0.98f
+        drawerContainer.scaleY = 0.98f
         ViewCompat.requestApplyInsets(drawerContainer)
         drawerContainer.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(200L)
-                .setInterpolator(DecelerateInterpolator())
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260L)
+                .setInterpolator(materialEaseOut)
+                .withLayer()
                 .start()
+        homeContainer.animate().cancel()
         homeContainer.animate()
-                .scaleX(0.93f)
-                .scaleY(0.93f)
-                .alpha(0.35f)
-                .setDuration(220L)
+                .scaleX(0.94f)
+                .scaleY(0.94f)
+                .alpha(0.28f)
+                .translationY(-dp(6).toFloat())
+                .setDuration(280L)
+                .setInterpolator(materialEaseOut)
+                .withLayer()
                 .start()
         if (focusSearch) {
             focusSearchField()
@@ -572,24 +641,33 @@ class LauncherActivity : AppCompatActivity() {
         drawerOpen = false
         hideKeyboard()
         drawerSearch.setText("")
+        drawerContainer.animate().cancel()
         drawerContainer.animate()
                 .alpha(0f)
-                .translationY(dp(28).toFloat())
-                .setDuration(160L)
+                .translationY(dp(20).toFloat())
+                .scaleX(0.98f)
+                .scaleY(0.98f)
+                .setDuration(180L)
+                .setInterpolator(materialEase)
                 .withEndAction {
                     // Ignore the end action if the drawer was reopened meanwhile.
                     if (!drawerOpen) {
                         drawerContainer.visibility = View.GONE
                         drawerContainer.alpha = 1f
                         drawerContainer.translationY = 0f
+                        drawerContainer.scaleX = 1f
+                        drawerContainer.scaleY = 1f
                     }
                 }
                 .start()
+        homeContainer.animate().cancel()
         homeContainer.animate()
                 .scaleX(1f)
                 .scaleY(1f)
                 .alpha(1f)
-                .setDuration(200L)
+                .translationY(0f)
+                .setDuration(240L)
+                .setInterpolator(materialEaseOut)
                 .start()
     }
 
@@ -601,11 +679,14 @@ class LauncherActivity : AppCompatActivity() {
         drawerContainer.animate().cancel()
         drawerContainer.alpha = 1f
         drawerContainer.translationY = 0f
+        drawerContainer.scaleX = 1f
+        drawerContainer.scaleY = 1f
         drawerContainer.visibility = View.GONE
         homeContainer.animate().cancel()
         homeContainer.scaleX = 1f
         homeContainer.scaleY = 1f
         homeContainer.alpha = 1f
+        homeContainer.translationY = 0f
     }
 
     private fun focusSearchField() {
@@ -704,13 +785,8 @@ class LauncherActivity : AppCompatActivity() {
                 getString(R.string.launcher_app_manager)) { openAppManager() })
         actions.add(SheetAction(R.drawable.ic_launcher_action_wallpaper,
                 getString(R.string.launcher_change_wallpaper)) { changeWallpaper() })
-        actions.add(SheetAction(R.drawable.ic_launcher_action_sort,
-                getString(if (homeSortMode) R.string.launcher_sort_done
-                        else R.string.launcher_sort_icons)) { toggleHomeSortMode() })
-        if (!homeSortMode) {
-            actions.add(SheetAction(R.drawable.ic_launcher_action_sort_alpha,
-                    getString(R.string.launcher_sort_alphabetical)) { sortHomeApps() })
-        }
+        actions.add(SheetAction(R.drawable.ic_launcher_action_sort_alpha,
+                getString(R.string.launcher_sort_alphabetical)) { sortHomeApps() })
         val icon = AppIconLoader.loadSync(
                 this, SandboxAppRepository.settingsApp(this), dp(52))
         showActionSheet(
@@ -719,16 +795,6 @@ class LauncherActivity : AppCompatActivity() {
                 icon = icon,
                 actions = actions
         )
-    }
-
-    private fun toggleHomeSortMode() {
-        homeSortMode = !homeSortMode
-        if (homeSortMode) {
-            toast(getString(R.string.launcher_sort_hint))
-        } else {
-            persistHomeOrder()
-            toast(getString(R.string.launcher_sort_saved))
-        }
     }
 
     private fun sortHomeApps() {

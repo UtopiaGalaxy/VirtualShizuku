@@ -1,6 +1,7 @@
 package top.niunaijun.blackboxa.view.lock
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -11,18 +12,24 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import top.niunaijun.blackbox.privacy.PrivacyWiper
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.util.AppLockManager
 import top.niunaijun.blackboxa.view.launcher.LaunchLoadingActivity
 import top.niunaijun.blackboxa.view.launcher.LauncherActivity
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
@@ -70,20 +77,46 @@ class LockActivity : AppCompatActivity() {
 
     private fun showPasswordScreen() {
         val root = columnRoot()
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_lock_outline)
+            setBackgroundResource(R.drawable.bg_lock_icon_badge)
+            imageTintList = ColorStateList.valueOf(
+                    themeColor(com.google.android.material.R.attr.colorOnPrimary, Color.WHITE))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(icon, LinearLayout.LayoutParams(dp(64), dp(64)).apply {
+            bottomMargin = dp(20)
+        })
         root.addView(title(getString(R.string.lock_title)))
         root.addView(subtitle(getString(R.string.lock_subtitle)))
 
-        val input = EditText(this).apply {
-            hint = getString(R.string.lock_password_hint)
+        val input = TextInputEditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            gravity = Gravity.CENTER
-            textSize = 20f
+            setSingleLine(true)
+            textSize = 18f
+            imeOptions = EditorInfo.IME_ACTION_DONE
         }
-        root.addView(input, matchWidth())
-        val unlock = Button(this).apply {
+        val inputLayout = TextInputLayout(this, null,
+                com.google.android.material.R.style.Widget_Material3_TextInputLayout_OutlinedBox).apply {
+            hint = getString(R.string.lock_password_hint)
+            endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            addView(input)
+        }
+        root.addView(inputLayout, matchWidth())
+        val unlock = MaterialButton(this).apply {
             text = getString(R.string.lock_unlock)
+            isAllCaps = false
         }
         unlock.setOnClickListener { attempt(input.text.toString()) }
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                attempt(input.text.toString())
+                true
+            } else {
+                false
+            }
+        }
         root.addView(unlock, matchWidth())
         setContentView(root)
         input.requestFocus()
@@ -344,9 +377,11 @@ class LockActivity : AppCompatActivity() {
         return LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = 12
+            topMargin = dp(12)
         }
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     companion object {
         const val EXTRA_NEXT_PACKAGE = "next_package"

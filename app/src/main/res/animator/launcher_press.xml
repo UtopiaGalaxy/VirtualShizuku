@@ -3,26 +3,26 @@
     <item android:state_pressed="true">
         <set>
             <objectAnimator
-                android:duration="90"
+                android:duration="80"
                 android:interpolator="@android:interpolator/fast_out_slow_in"
                 android:propertyName="scaleX"
-                android:valueTo="0.9" />
+                android:valueTo="0.88" />
             <objectAnimator
-                android:duration="90"
+                android:duration="80"
                 android:interpolator="@android:interpolator/fast_out_slow_in"
                 android:propertyName="scaleY"
-                android:valueTo="0.9" />
+                android:valueTo="0.88" />
         </set>
     </item>
     <item>
         <set>
             <objectAnimator
-                android:duration="150"
+                android:duration="180"
                 android:interpolator="@android:interpolator/fast_out_slow_in"
                 android:propertyName="scaleX"
                 android:valueTo="1.0" />
             <objectAnimator
-                android:duration="150"
+                android:duration="180"
                 android:interpolator="@android:interpolator/fast_out_slow_in"
                 android:propertyName="scaleY"
                 android:valueTo="1.0" />

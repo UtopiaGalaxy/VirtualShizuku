@@ -11,9 +11,11 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -24,6 +26,10 @@ import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.radiobutton.MaterialRadioButton
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.core.env.BEnvironment
 import top.niunaijun.blackbox.privacy.PrivacyConfig
@@ -31,6 +37,7 @@ import top.niunaijun.blackbox.privacy.PrivacyStore
 import top.niunaijun.blackboxa.R
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
 
 /**
  * Per app privacy settings. The screen is built in code so every switch is wired directly to the
@@ -172,7 +179,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
                     getString(R.string.privacy_clipboard_empty),
                     getString(R.string.privacy_clipboard_pass)
             )
-            AlertDialog.Builder(requireContext())
+            MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.privacy_clipboard_mode)
                     .setSingleChoiceItems(labels, config.clipboardMode) { dialog, which ->
                         config.clipboardMode = which
@@ -241,7 +248,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
                     getString(R.string.privacy_location_empty),
                     getString(R.string.privacy_location_fake)
             )
-            AlertDialog.Builder(requireContext())
+            MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.privacy_location)
                     .setSingleChoiceItems(labels, config.locationMode) { dialog, which ->
                         config.locationMode = which
@@ -304,7 +311,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
             isPersistent = false
             title = getString(R.string.privacy_fingerprint_reset)
             setOnPreferenceClickListener {
-                AlertDialog.Builder(requireContext())
+                MaterialAlertDialogBuilder(requireContext())
                         .setMessage(R.string.privacy_reset_confirm)
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -410,7 +417,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
                 getString(R.string.privacy_storage_pick_gallery),
                 getString(R.string.privacy_storage_pick_file)
         )
-        AlertDialog.Builder(requireContext())
+        MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.privacy_storage_pick)
                 .setItems(options) { _, which ->
                     val intent = if (which == 0) {
@@ -563,7 +570,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
     }
 
     private fun pickContacts() {
-        progressDialog = AlertDialog.Builder(requireContext())
+        progressDialog = MaterialAlertDialogBuilder(requireContext())
                 .setMessage(R.string.loading)
                 .setCancelable(false)
                 .show()
@@ -592,7 +599,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
                     return@runOnUiThread
                 }
                 val checked = BooleanArray(ids.size) { config.contactIds.contains(ids[it]) }
-                AlertDialog.Builder(requireContext())
+                MaterialAlertDialogBuilder(requireContext())
                         .setTitle(getString(R.string.privacy_contact_pick, config.contactIds.size))
                         .setMultiChoiceItems(names.toTypedArray(), checked) { _, which, isChecked ->
                             checked[which] = isChecked
@@ -621,27 +628,25 @@ class PrivacyFragment : PreferenceFragmentCompat() {
         val context = requireContext()
         val layout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
+            setPadding(dp(24), dp(8), dp(24), 0)
         }
-        val lat = EditText(context).apply {
-            hint = getString(R.string.privacy_location_lat)
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(config.fakeLatitude.toString())
-        }
-        val lng = EditText(context).apply {
-            hint = getString(R.string.privacy_location_lng)
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(config.fakeLongitude.toString())
-        }
+        val lat = textField(context, R.string.privacy_location_lat,
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        or InputType.TYPE_NUMBER_FLAG_SIGNED,
+                config.fakeLatitude.toString())
+        val lng = textField(context, R.string.privacy_location_lng,
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        or InputType.TYPE_NUMBER_FLAG_SIGNED,
+                config.fakeLongitude.toString())
         layout.addView(lat)
         layout.addView(lng)
-        AlertDialog.Builder(context)
+        MaterialAlertDialogBuilder(context)
                 .setTitle(R.string.privacy_location_set)
                 .setView(layout)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
-                    val latitude = lat.text.toString().toDoubleOrNull() ?: config.fakeLatitude
-                    val longitude = lng.text.toString().toDoubleOrNull() ?: config.fakeLongitude
+                    val latitude = fieldText(lat).toDoubleOrNull() ?: config.fakeLatitude
+                    val longitude = fieldText(lng).toDoubleOrNull() ?: config.fakeLongitude
                     if (latitude in -90.0..90.0 && longitude in -180.0..180.0) {
                         config.fakeLatitude = latitude
                         config.fakeLongitude = longitude
@@ -662,45 +667,57 @@ class PrivacyFragment : PreferenceFragmentCompat() {
         val context = requireContext()
         val layout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
+            setPadding(dp(24), dp(8), dp(24), 0)
         }
         val typeLabels = arrayOf(getString(R.string.privacy_proxy_none),
                 getString(R.string.privacy_proxy_socks), getString(R.string.privacy_proxy_http))
-        val host = EditText(context).apply {
-            hint = getString(R.string.privacy_proxy_host)
-            setText(config.proxyHost)
+        val radioGroup = RadioGroup(context).apply {
+            orientation = RadioGroup.VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
         }
-        val port = EditText(context).apply {
-            hint = getString(R.string.privacy_proxy_port)
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(if (config.proxyPort > 0) config.proxyPort.toString() else "")
+        val radioIds = IntArray(typeLabels.size)
+        for (i in typeLabels.indices) {
+            val id = View.generateViewId()
+            radioIds[i] = id
+            radioGroup.addView(MaterialRadioButton(context).apply {
+                this.id = id
+                text = typeLabels[i]
+                isChecked = i == config.proxyType
+            })
         }
-        val user = EditText(context).apply {
-            hint = getString(R.string.privacy_proxy_user)
-            setText(config.proxyUser)
-        }
-        val pass = EditText(context).apply {
-            hint = getString(R.string.privacy_proxy_pass)
-            setText(config.proxyPass)
-        }
+        layout.addView(radioGroup)
+        val host = textField(context, R.string.privacy_proxy_host,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                config.proxyHost)
+        val port = textField(context, R.string.privacy_proxy_port,
+                InputType.TYPE_CLASS_NUMBER,
+                if (config.proxyPort > 0) config.proxyPort.toString() else "")
+        val user = textField(context, R.string.privacy_proxy_user,
+                InputType.TYPE_CLASS_TEXT,
+                config.proxyUser)
+        val pass = textField(context, R.string.privacy_proxy_pass,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                config.proxyPass)
         layout.addView(host)
         layout.addView(port)
         layout.addView(user)
         layout.addView(pass)
 
-        AlertDialog.Builder(context)
+        MaterialAlertDialogBuilder(context)
                 .setTitle(R.string.privacy_proxy_configure)
-                .setSingleChoiceItems(typeLabels, config.proxyType) { dialog, which ->
-                    config.proxyType = which
-                }
                 .setView(ScrollView(context).apply { addView(layout) })
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
-                    val portValue = port.text.toString().toIntOrNull() ?: 0
-                    config.proxyHost = host.text.toString().trim()
+                    val portValue = fieldText(port).toIntOrNull() ?: 0
+                    config.proxyType = when (radioGroup.checkedRadioButtonId) {
+                        radioIds[1] -> PrivacyConfig.PROXY_SOCKS5
+                        radioIds[2] -> PrivacyConfig.PROXY_HTTP
+                        else -> PrivacyConfig.PROXY_NONE
+                    }
+                    config.proxyHost = fieldText(host).trim()
                     config.proxyPort = portValue
-                    config.proxyUser = user.text.toString()
-                    config.proxyPass = pass.text.toString()
+                    config.proxyUser = fieldText(user)
+                    config.proxyPass = fieldText(pass)
                     if (config.proxyType != PrivacyConfig.PROXY_NONE
                             && (config.proxyHost.isEmpty() || portValue !in 1..65535)) {
                         config.proxyType = PrivacyConfig.PROXY_NONE
@@ -742,7 +759,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
                 val checked = BooleanArray(packages.size) {
                     config.visiblePackages.contains(packages[it])
                 }
-                AlertDialog.Builder(requireContext())
+                MaterialAlertDialogBuilder(requireContext())
                         .setTitle(R.string.privacy_pick_apps)
                         .setMultiChoiceItems(labels.toTypedArray(), checked) { _, which, isChecked ->
                             checked[which] = isChecked
@@ -771,7 +788,7 @@ class PrivacyFragment : PreferenceFragmentCompat() {
             setPadding(48, 24, 48, 24)
             this.text = if (text.isBlank()) getString(R.string.privacy_audit_empty) else text
         }
-        AlertDialog.Builder(requireContext())
+        MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.privacy_clipboard_audit_view)
                 .setView(ScrollView(requireContext()).apply { addView(view) })
                 .setPositiveButton(android.R.string.ok, null)
@@ -781,6 +798,31 @@ class PrivacyFragment : PreferenceFragmentCompat() {
     // ------------------------------------------------------------------
     // Small utilities
     // ------------------------------------------------------------------
+
+    private fun textField(context: Context, hintRes: Int, inputType: Int,
+                          value: String): TextInputLayout {
+        val input = TextInputEditText(context).apply {
+            this.inputType = inputType
+            setText(value)
+            setSingleLine(true)
+        }
+        return TextInputLayout(context, null,
+                com.google.android.material.R.style.Widget_Material3_TextInputLayout_OutlinedBox).apply {
+            hint = context.getString(hintRes)
+            addView(input)
+            layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+    }
+
+    private fun fieldText(field: TextInputLayout): String {
+        return field.editText?.text?.toString().orEmpty()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private fun category(screen: PreferenceScreen, title: Int): PreferenceCategory {
         return PreferenceCategory(requireContext()).apply {
