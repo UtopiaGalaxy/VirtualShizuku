@@ -127,7 +127,28 @@ public final class AppInstrumentation extends BaseInstrumentationDelegate implem
     public Application newApplication(ClassLoader cl, String className, Context context) throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         ContextCompat.fix(context);
 
-        return super.newApplication(cl, className, context);
+        try {
+            return super.newApplication(cl, className, context);
+        } catch (InstantiationException | IllegalAccessException | ClassNotFoundException e) {
+            Log.e(TAG, "newApplication failed for " + className, e);
+            throw e;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "newApplication failed for " + className, e);
+            throw e;
+        } catch (Error e) {
+            Log.e(TAG, "newApplication failed for " + className, e);
+            throw e;
+        }
+    }
+
+    @Override
+    public boolean onException(Object obj, Throwable e) {
+        Log.e(TAG, "Instrumentation exception for " + obj, e);
+        // Returning true lets LoadedApk swallow the failure and silently fall
+        // back to a default Application; that loses the app's own Application
+        // initialization (preferences, DI, crash reporting). Surface the real
+        // error instead so the container can retry with the declared class.
+        return false;
     }
 
     @Override

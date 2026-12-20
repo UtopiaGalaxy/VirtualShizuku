@@ -430,27 +430,39 @@ public class BActivityThread extends IBActivityThread.Stub {
         Application application;
         try {
             onBeforeCreateApplication(packageName, processName, packageContext);
-            
-            
+            ensureProcessName(processName);
+            Slog.i(TAG, "Creating application " + applicationInfo.className
+                    + " for " + packageName + " process=" + processName
+                    + " currentProcess=" + (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? Application.getProcessName() : "n/a"));
+
             try {
                 application = BRLoadedApk.get(loadedApk).makeApplication(false, null);
             } catch (Exception makeAppException) {
                 Slog.e(TAG, "Failed to makeApplication, trying fallback approach", makeAppException);
                 application = null;
             }
-            
-            
+
             if (application == null) {
-                Slog.w(TAG, "makeApplication returned null, attempting fallback creation");
-                
-                
+                // LoadedApk.makeApplication can return null when the app's
+                // own Application fails before onCreate. Never silently switch
+                // to android.app.Application here: apps commonly initialize
+                // preferences/singletons in their declared Application, and a
+                // default Application later crashes with NPEs (for example
+                // AppOps' theme reading SharedPreferences).
+                Slog.w(TAG, "makeApplication returned null, trying declared Application "
+                        + applicationInfo.className);
+                application = createDeclaredApplication(packageContext, loadedApk, applicationInfo);
+            }
+
+            if (application == null) {
+                Slog.w(TAG, "Declared Application unavailable, falling back to default Application");
                 try {
                     application = BRLoadedApk.get(loadedApk).makeApplication(true, null);
                 } catch (Exception e) {
                     Slog.e(TAG, "Fallback makeApplication also failed", e);
                 }
-                
-                
+
                 if (application == null) {
                     Slog.w(TAG, "Creating minimal application context as fallback");
                     try {
@@ -487,6 +499,72 @@ public class BActivityThread extends IBActivityThread.Stub {
         } catch (Exception e) {
             Slog.e(TAG, "Critical error in handleBindApplication", e);
             throw new RuntimeException("Unable to makeApplication", e);
+        }
+    }
+
+    /**
+     * Some apps call Application.getProcessName() from their Application
+     * constructor (AppOps does). It reads ActivityThread.mBoundApplication.processName;
+     * keep the real ActivityThread bind data in sync even if an OEM build
+     * replaced or reset the field before makeApplication runs.
+     */
+    private void ensureProcessName(String processName) {
+        try {
+            Object bound = BRActivityThread.get(BlackBoxCore.mainThread()).mBoundApplication();
+            if (bound == null) return;
+            BRActivityThreadAppBindData.get(bound)._set_processName(processName);
+            java.lang.reflect.Field field = bound.getClass().getDeclaredField("processName");
+            field.setAccessible(true);
+            field.set(bound, processName);
+        } catch (Throwable t) {
+            Slog.w(TAG, "Unable to set ActivityThread processName", t);
+        }
+    }
+
+    /**
+     * Instantiates the app's declared Application class manually.
+     *
+     * LoadedApk.makeApplication() may return null after swallowing an error
+     * (some OEM builds do this through Instrumentation.onException). Falling
+     * back to forceDefaultAppClass=true then skips the app's own Application
+     * onCreate, leaving static state such as SharedPreferences null. This
+     * path keeps the declared class and attaches the same virtual package
+     * context LoadedApk would have used.
+     */
+    private Application createDeclaredApplication(Context packageContext, Object loadedApk,
+                                                  ApplicationInfo applicationInfo) {
+        String className = applicationInfo.className;
+        if (className == null || className.isEmpty()) {
+            className = "android.app.Application";
+        }
+        try {
+            ClassLoader classLoader = BRLoadedApk.get(loadedApk).getClassLoader();
+            if (classLoader == null) classLoader = ClassLoader.getSystemClassLoader();
+            Class<?> clazz = classLoader.loadClass(className);
+            java.lang.reflect.Constructor<?> constructor = clazz.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Application application = (Application) constructor.newInstance();
+            ContextCompat.fix(packageContext);
+            try {
+                Method attach = Application.class.getDeclaredMethod("attach", Context.class);
+                attach.setAccessible(true);
+                attach.invoke(application, packageContext);
+            } catch (NoSuchMethodException e) {
+                Method attachBaseContext = ContextWrapper.class.getDeclaredMethod(
+                        "attachBaseContext", Context.class);
+                attachBaseContext.setAccessible(true);
+                attachBaseContext.invoke(application, packageContext);
+            }
+            BRContextImpl.get(packageContext).setOuterContext(application);
+            BRLoadedApk.get(loadedApk)._set_mApplication(application);
+            Slog.i(TAG, "Declared Application created: " + className);
+            return application;
+        } catch (Throwable t) {
+            Throwable cause = t;
+            while (cause.getCause() != null) cause = cause.getCause();
+            Slog.e(TAG, "Unable to create declared Application " + className
+                    + ": " + cause, t);
+            return null;
         }
     }
     
