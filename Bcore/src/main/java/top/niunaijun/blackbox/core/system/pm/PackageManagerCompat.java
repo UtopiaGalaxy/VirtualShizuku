@@ -331,6 +331,12 @@ public class PackageManagerCompat {
         ai.sourceDir = sourceDir;
         ai.uid = p.mExtras.appId;
         ai.enabled = !VirtualPackageStateStore.isFrozen(ai.packageName, userId);
+        // Real PackageManagerService marks every installed package with
+        // FLAG_INSTALLED when generating ApplicationInfo. Third-party app
+        // managers (for example IceBox / Hail) rely on this bit to decide
+        // which entries belong in their installed-app list; without it the
+        // list is filtered down to empty even though the package is present.
+        ai.flags |= ApplicationInfo.FLAG_INSTALLED;
         String[] splitPaths = getSplitApkPaths(ai.packageName);
         if (splitPaths.length > 0) {
             String[] splitNames = new String[splitPaths.length];
