@@ -431,7 +431,10 @@ public final class PixelBlackboxContainer implements VirtualContainer {
 
     @Override
     public String getAppOps(String requestingPackage, String targetPackage) {
-        if (!isInstalled(targetPackage)) return null;
+        if (targetPackage == null || targetPackage.isEmpty()) return null;
+        // Do not require a virtual installed package here: host/system
+        // packages (com.android.shell, android, ...) are valid AppOps query
+        // targets and simply have no virtual overrides unless written.
         Object result = staticCall(APP_OPS_STORE, "getOps",
                 new Class<?>[]{String.class, int.class}, targetPackage, userId);
         if (!(result instanceof Map)) return null;

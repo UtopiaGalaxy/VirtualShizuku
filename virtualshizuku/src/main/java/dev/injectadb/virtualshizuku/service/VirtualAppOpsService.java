@@ -51,12 +51,12 @@ public final class VirtualAppOpsService {
 
     /** Raw get output, or null when the package/container is unavailable. */
     public String get(String requestingPackage, String targetPackage) {
-        if (targetPackage == null || targetPackage.isEmpty()
-                || !container.isPackageInstalled(requestingPackage, targetPackage)) {
-            return null;
-        }
-        String ops = container.getAppOps(requestingPackage, targetPackage);
-        return ops;
+        if (targetPackage == null || targetPackage.isEmpty()) return null;
+        // The container owns availability. Host/system packages such as
+        // com.android.shell are outside the virtual package list but AppOps
+        // queries for them must still succeed and report no virtual
+        // overrides instead of looking like an unknown virtual package.
+        return container.getAppOps(requestingPackage, targetPackage);
     }
 
     /** Get one op's mode line, or null when that op has no stored override. */

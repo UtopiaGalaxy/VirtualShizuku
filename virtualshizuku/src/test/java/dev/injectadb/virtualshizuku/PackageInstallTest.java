@@ -205,7 +205,6 @@ public final class PackageInstallTest {
 
         @Override
         public String getAppOps(String requestingPackage, String targetPackage) {
-            if (!packages.containsKey(targetPackage)) return null;
             TreeMap<String, String> sorted = new TreeMap<>();
             String prefix = targetPackage + "|";
             for (Map.Entry<String, String> entry : appOps.entrySet()) {
@@ -460,6 +459,14 @@ public final class PackageInstallTest {
         check("cmd appops shares the same state",
                 shell.execute("x", "cmd appops get com.example.a CAMERA").stdout
                         .contains("CAMERA: ignore"));
+        check("appops get succeeds for host/system package",
+                shell.execute("x", "cmd appops get com.android.shell").exitCode == 0
+                        && shell.execute("x", "cmd appops get com.android.shell").stdout
+                        .contains("No operations."));
+        check("appops get --op succeeds for host/system package",
+                shell.execute("x", "cmd appops get com.android.shell CAMERA").exitCode == 0
+                        && shell.execute("x", "cmd appops get com.android.shell CAMERA").stdout
+                        .contains("No operations."));
         check("appops named options",
                 shell.execute("x", "appops set --package com.example.a --op CAMERA --mode allow")
                         .exitCode == 0
