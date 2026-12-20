@@ -1,5 +1,26 @@
 # Release Notes - NewBlackbox
 
+## Version: 4.2.1 — Fix app Application initialization (2026-12-21)
+
+### Fixes
+
+- Fixed apps whose own `Application.onCreate` was skipped when
+  `LoadedApk.makeApplication()` returned null: the container now retries with
+  the declared Application class and the virtual package context instead of
+  silently switching to a plain `android.app.Application`. This fixes the
+  `rikka.appops` startup crash where the theme helper read a null
+  `SharedPreferences` because `AppOpsApplication.onCreate` never ran.
+- `Instrumentation.onException` now reports and surfaces the real error
+  instead of silently swallowing it, and application creation logs the
+  declared class and virtual process name for diagnostics.
+- Keep `ActivityThread`'s bound process name in sync with the virtual process
+  before app creation (used by apps that call `Application.getProcessName()`
+  in their Application constructor).
+
+### Version
+
+- `versionCode` 421, `versionName` 4.2.1.
+
 ## Version: 4.2.0 — Paged Home, Launcher Motion and IceBox Fixes (2026-12-20)
 
 ### Launcher
