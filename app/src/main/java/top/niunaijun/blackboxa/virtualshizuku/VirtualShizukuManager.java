@@ -138,7 +138,17 @@ public final class VirtualShizukuManager {
                 if (instance == null) {
                     instance = new VirtualShizukuManager(context);
                     BlackBoxCore.get().addAppLifecycleCallback(instance.lifecycleCallback());
-                    Log.i(TAG, "VirtualShizuku initialized");
+                    String hostVersion = "?";
+                    try {
+                        android.content.pm.PackageInfo hostInfo =
+                                instance.appContext.getPackageManager()
+                                        .getPackageInfo(BlackBoxCore.getHostPkg(), 0);
+                        if (hostInfo.versionName != null) {
+                            hostVersion = hostInfo.versionName;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    Log.i(TAG, "VirtualShizuku " + hostVersion + " initialized");
                 }
             }
         }
