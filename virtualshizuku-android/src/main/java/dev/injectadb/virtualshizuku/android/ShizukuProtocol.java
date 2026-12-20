@@ -39,6 +39,26 @@ public final class ShizukuProtocol {
     public static final int TX_GET_FLAGS_FOR_UID = 106;  // aidl 105
     public static final int TX_UPDATE_FLAGS_FOR_UID = 107; // aidl 106
 
+    // VirtualShizuku extensions for chunked external <-> container file
+    // transfer. These are server-side transaction codes outside the Shizuku
+    // AIDL range so they cannot collide with future Shizuku methods.
+    public static final int TX_FILE_ROOT = 200;
+    public static final int TX_FILE_PUSH_START = 201;
+    public static final int TX_FILE_PUSH_WRITE = 202;
+    public static final int TX_FILE_PUSH_FINISH = 203;
+    public static final int TX_FILE_PUSH_ABORT = 204;
+    public static final int TX_FILE_PULL_START = 205;
+    public static final int TX_FILE_PULL_READ = 206;
+    public static final int TX_FILE_PULL_FINISH = 207;
+    public static final int TX_FILE_SYNC_LIST = 208;
+
+    /**
+     * Maximum bytes carried by one Binder transfer transaction. Android's
+     * Binder transaction buffer is ~1 MiB; staying at 256 KiB leaves ample
+     * room for Parcel headers and avoids TransactionTooLargeException.
+     */
+    public static final int MAX_TRANSFER_CHUNK = 256 * 1024;
+
     // IShizukuApplication callbacks (server -> client)
     public static final int TX_APP_BIND_APPLICATION = 2;        // aidl 1
     public static final int TX_APP_DISPATCH_PERMISSION_RESULT = 3; // aidl 2

@@ -73,8 +73,11 @@ public final class SystemCommand {
         root.node("size").handle((ctx, args) -> wmSize(services, args));
         root.node("density").handle((ctx, args) -> wmDensity(services, args));
         root.node("dismiss-keyguard").handle((ctx, args) -> ok(""));
-        root.node("fix-to-user-rotation").handle((ctx, args) -> ok(""));
-        root.node("set-user-rotation").handle((ctx, args) -> ok(""));
+        root.node("rotation").handle((ctx, args) -> wmRotation(services, args));
+        root.node("fix-to-user-rotation").handle((ctx, args) ->
+                wmFixToUserRotation(services, args));
+        root.node("set-user-rotation").handle((ctx, args) ->
+                wmSetUserRotation(services, args));
         return root.build();
     }
 
@@ -123,6 +126,78 @@ public final class SystemCommand {
                     .append("\n");
         }
         return ok(out.toString());
+    }
+
+    private static ShellCommandHandler.ShellResult wmRotation(VirtualSystemServices services,
+                                                              ParsedArgs args) {
+        String value = args.positional(0);
+        if (value != null) {
+            try {
+                int rotation = Integer.parseInt(value);
+                if (rotation < 0 || rotation > 3) {
+                    return error("wm rotation: expected 0..3\n");
+                }
+                services.display.setRotation(rotation);
+            } catch (NumberFormatException e) {
+                return error("wm rotation: invalid rotation " + value + "\n");
+            }
+        }
+        return ok("rotation=" + services.display.rotation()
+                + " frozen=" + services.display.isRotationFrozen() + "\n");
+    }
+
+    private static ShellCommandHandler.ShellResult wmFixToUserRotation(
+            VirtualSystemServices services, ParsedArgs args) {
+        String value = args.positional(0);
+        if (value == null || "enabled".equals(value) || "true".equals(value)
+                || "1".equals(value)) {
+            services.display.freezeRotation(-1);
+            return ok("");
+        }
+        if ("disabled".equals(value) || "false".equals(value) || "0".equals(value)) {
+            services.display.thawRotation();
+            return ok("");
+        }
+        return error("wm fix-to-user-rotation: expected enabled|disabled\n");
+    }
+
+    private static ShellCommandHandler.ShellResult wmSetUserRotation(
+            VirtualSystemServices services, ParsedArgs args) {
+        String first = args.positional(0);
+        if (first == null) {
+            return ok("rotation=" + services.display.rotation()
+                    + " frozen=" + services.display.isRotationFrozen() + "\n");
+        }
+        if ("lock".equals(first)) {
+            String second = args.positional(1);
+            int rotation = -1;
+            if (second != null) {
+                try {
+                    rotation = Integer.parseInt(second);
+                } catch (NumberFormatException e) {
+                    return error("wm set-user-rotation: invalid rotation " + second + "\n");
+                }
+                if (rotation < 0 || rotation > 3) {
+                    return error("wm set-user-rotation: expected 0..3\n");
+                }
+            }
+            services.display.freezeRotation(rotation);
+            return ok("");
+        }
+        if ("free".equals(first)) {
+            services.display.thawRotation();
+            return ok("");
+        }
+        try {
+            int rotation = Integer.parseInt(first);
+            if (rotation < 0 || rotation > 3) {
+                return error("wm set-user-rotation: expected 0..3\n");
+            }
+            services.display.setRotation(rotation);
+            return ok("");
+        } catch (NumberFormatException e) {
+            return error("wm set-user-rotation: invalid rotation " + first + "\n");
+        }
     }
 
     private static CommandSchema getprop(VirtualSystemServices services) {

@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox.fake.hook;
 
+import android.os.Binder;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -12,7 +13,7 @@ import java.util.Map;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 
 
-public abstract class ClassInvocationStub implements InvocationHandler, IInjectHook {
+public abstract class ClassInvocationStub extends Binder implements InvocationHandler, IInjectHook {
     public static final String TAG = ClassInvocationStub.class.getSimpleName();
 
     private final Map<String, MethodHook> mMethodHookMap = new HashMap<>();

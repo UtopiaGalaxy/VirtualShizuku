@@ -19,6 +19,13 @@ Shizuku 的服务层。它不需要 Root，即可让虚拟应用在隔离进程�
 - **VirtualShizuku**：容器内部的 Shizuku 兼容实现。需要 Shizuku（shell uid 的 Binder 访问）
   的应用会获得受策略检查和审计的虚拟服务，支持 `pm`/`am`/`settings`/`appops`/`dumpsys`/`cmd`
   命令、`transactRemote` 路由、UserService 以及按请求应用授权的权限控制。
+  `ShizukuBinderWrapper` 路径已覆盖包管理写操作、ActivityManager 的
+  force-stop/kill/suspend、Window 显示与旋转、Input 注入、Clipboard 和 AppOps 写操作，
+  并与 shell 命令共用同一份虚拟状态。
+- **交互式 Shell 与文件传输**：`newProcess` 返回异步交互式进程，支持流式 stdin/stdout/stderr、
+  正确退出码、环境变量与工作目录、`cd`、管道、重定向、`&&`/`||` 和长任务；
+  `push`/`pull`/`sync`/`external-root` 与分块 Binder 事务按 256 KiB 分块在外部传输目录和容器之间
+  互传文件。
 - **VirtualShizuku Manager**：在管理页显示可申请 Shizuku 权限的应用名称与图标，可逐个授权或撤销。
 - **跨应用自动化**：每个虚拟应用进程都会注册调试代理；`input`、`screencap`、`uiautomator dump`
   支持 `--target <包名>` 指定目标应用，也支持通过 shim 与 UserService 执行虚拟 shell 命令。

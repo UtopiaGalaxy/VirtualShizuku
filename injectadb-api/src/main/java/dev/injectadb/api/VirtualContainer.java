@@ -274,4 +274,31 @@ public interface VirtualContainer {
     default boolean isFileCommandAllowed(String requestingPackage, String containerPath) {
         return containerPath != null;
     }
+
+    // --- External transfer, clipboard and uid bridge (phase 2.3). ---
+
+    /**
+     * Resolve a transfer path (relative, {@code external:...}, a
+     * {@code /sdcard/vshizuku-transfer/...} shell path, or the real transfer
+     * root) to the container's private absolute path. Returns null when the
+     * path escapes the transfer root or the container cannot expose one.
+     */
+    default String resolveExternalPath(String requestingPackage, String path) { return null; }
+
+    /** Map a container-private transfer path back to {@code /sdcard/...}. */
+    default String displayExternalPath(String requestingPackage, String containerPath) {
+        return containerPath;
+    }
+
+    /** Per-package clipboard text, or null when the container has no clipboard. */
+    default String getClipboardText(String requestingPackage) { return null; }
+
+    /** Store per-package clipboard text (empty clears). False when unsupported. */
+    default boolean setClipboardText(String requestingPackage, String text) { return false; }
+
+    /**
+     * Container appId/uid for a virtual package, used by Binder uid-based
+     * operations. Returns -1 when unknown.
+     */
+    default int getPackageUid(String requestingPackage, String targetPackage) { return -1; }
 }

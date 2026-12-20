@@ -14,7 +14,7 @@ import java.util.Map;
 import black.android.os.BRServiceManager;
 
 
-public abstract class BinderInvocationStub extends ClassInvocationStub implements IBinder {
+public abstract class BinderInvocationStub extends ClassInvocationStub {
     private IBinder mBaseBinder;
 
     public BinderInvocationStub(IBinder baseBinder) {
@@ -27,8 +27,12 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
 
     @Nullable
     @Override
-    public String getInterfaceDescriptor() throws RemoteException {
-        return mBaseBinder.getInterfaceDescriptor();
+    public String getInterfaceDescriptor() {
+        try {
+            return mBaseBinder.getInterfaceDescriptor();
+        } catch (RemoteException e) {
+            throw BinderInvocationStub.<RuntimeException>sneakyThrow(e);
+        }
     }
 
     @Override
@@ -48,23 +52,47 @@ public abstract class BinderInvocationStub extends ClassInvocationStub implement
     }
 
     @Override
-    public void dump(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        mBaseBinder.dump(fd, args);
+    public void dump(@NonNull FileDescriptor fd, @Nullable String[] args) {
+        try {
+            mBaseBinder.dump(fd, args);
+        } catch (RemoteException e) {
+            throw BinderInvocationStub.<RuntimeException>sneakyThrow(e);
+        }
     }
 
     @Override
-    public void dumpAsync(@NonNull FileDescriptor fd, @Nullable String[] args) throws RemoteException {
-        mBaseBinder.dumpAsync(fd, args);
+    public void dumpAsync(@NonNull FileDescriptor fd, @Nullable String[] args) {
+        try {
+            mBaseBinder.dumpAsync(fd, args);
+        } catch (RemoteException e) {
+            throw BinderInvocationStub.<RuntimeException>sneakyThrow(e);
+        }
     }
 
+    /**
+     * Binder.transact is final on android.os.Binder. Because ClassInvocationStub
+     * extends Binder (so this proxy can be marshalled through Parcel.writeStrongBinder
+     * by ShizukuBinderWrapper), remote transactions reach us through onTransact.
+     * Delegate them to the real base binder exactly like the old transact override.
+     */
     @Override
-    public boolean transact(int code, @NonNull Parcel data, @Nullable Parcel reply, int flags) throws RemoteException {
+    protected boolean onTransact(int code, @NonNull Parcel data, @Nullable Parcel reply,
+                                 int flags) throws RemoteException {
         return mBaseBinder.transact(code, data, reply, flags);
     }
 
     @Override
-    public void linkToDeath(@NonNull DeathRecipient recipient, int flags) throws RemoteException {
-        mBaseBinder.linkToDeath(recipient, flags);
+    public void linkToDeath(@NonNull DeathRecipient recipient, int flags) {
+        try {
+            mBaseBinder.linkToDeath(recipient, flags);
+        } catch (RemoteException e) {
+            throw BinderInvocationStub.<RuntimeException>sneakyThrow(e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> RuntimeException sneakyThrow(Throwable t) throws T {
+        throw (T) t;
     }
 
     @Override

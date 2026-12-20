@@ -77,10 +77,14 @@ dedicated process builds the shim list from
 
 The schema-routed families currently are: `pm`, `am`, `settings`, `appops`,
 `content`, `device_config`, `locksettings`, `ime`, `logcat`, `dpm`,
-`screencap`, `uiautomator`, `dumpsys`, `input`, the system commands
-(`id`, `whoami`, `pwd`, `echo`, `wm`, `getprop`, `setprop`, `service`, `svc`),
-and the virtual Android service namespaces (`window`, `display`, `user`,
-`connectivity`, `notification`, `power`, `bluetooth_manager`).
+`screencap`, `uiautomator`, `dumpsys`, `input`, `clipboard`, the file
+transfer commands (`push`, `pull`, `sync`, `external-root`), the system
+commands (`id`, `whoami`, `pwd`, `echo`, `wm`, `getprop`, `setprop`,
+`service`, `svc`), and the virtual Android service namespaces (`window`,
+`display`, `user`, `connectivity`, `notification`, `power`,
+`bluetooth_manager`). `wm rotation` reports the persisted rotation lock state
+shared with `IWindowManager` Binder calls; `clipboard get|set|clear` shares
+the per-package clipboard with `IClipboard`.
 
 `input`, `screencap` and `uiautomator dump` additionally accept
 `--target <package>` to address a live virtual app debug agent by package
@@ -111,3 +115,44 @@ the schema declares the accepted option surface and resolves paths through
 
 File utilities receive stdin/cwd and support the common GNU/Android options
 used by agent probes (`grep -m/-E/-o/-c`, `head -c`, `wc` on stdin).
+
+## Shell interpreter and interactive processes (4.1.0)
+
+`VirtualShell.execute` and `newProcess` use the pure-Java
+`ShellInterpreter` instead of only argv splitting:
+
+- quoting/escapes, `#` comments, `$VAR`/`${VAR}`/`$?` expansion;
+- shell variables and exports (`VAR=value cmd`, `export`, `unset`, `env`),
+  default environment (`PATH`, `HOME`, `TMPDIR`, `USER`, `SHELL`);
+- `cd`/`pwd` with lexical path normalisation and container access checks;
+- `;`, newline, `&&`, `||`, pipelines `|` (last-stage exit status);
+- `<`, `>`, `>>`, `2>`, `2>>`, `2>&1`, `&>`/`&>>` redirections with policy
+  checks on file writes;
+- exit codes 127 for unknown commands, and explicit errors for unsupported
+  background `&`.
+
+`VirtualShellProcess` runs the interpreter on a worker thread and closes its
+stdout/stderr streams on exit. `newProcess` returns an `IRemoteProcess` backed
+by three pipes: client stdin writes close to give the child EOF, stdout/stderr
+are drained continuously, and `waitFor`/`waitForTimeout`/`exitValue`/`alive`/
+`destroy` operate on the live process. `sh -c` runs a script; `sh` runs an
+interactive line shell preserving cwd/environment/`$?`; other argv runs once.
+
+## Chunked file transfer (4.1.0)
+
+`VirtualFileTransfer` caps each chunk at 256 KiB. `IShizukuService` extension
+transactions 200-208 expose external root, push start/write/finish/abort, pull
+start/read/finish and recursive sync-list. The external transfer root is the
+host app's external files dir plus `/vshizuku-transfer`; it is addressable as
+`/sdcard/vshizuku-transfer/...`, `external:...`, a relative path, or the real
+root path. Shell commands:
+
+```bash
+push [-r] <externalPath> <containerPath>
+pull [-r] <containerPath> <externalPath>
+sync [--pull] <pathA> <pathB>
+external-root
+```
+
+Push commits through a temporary file so failures never leave a partial
+target; oversized chunks and missing/out-of-root paths return explicit errors.

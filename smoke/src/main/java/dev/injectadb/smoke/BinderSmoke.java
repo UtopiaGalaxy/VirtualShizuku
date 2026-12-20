@@ -74,7 +74,10 @@ public final class BinderSmoke {
         argValue.packageName = "com.example.arg";
         Parcel argParcel = Parcel.obtain();
         try {
-            argParcel.writeParcelable(argValue, 0);
+            // AIDL marshals Parcelable arguments with writeTypedObject:
+            // presence int followed by the Parcelable body (no class name).
+            argParcel.writeInt(1);
+            argValue.writeToParcel(argParcel, 0);
             argParcel.setDataPosition(0);
             Object[] arg = AidlParcelCodec.readArguments(argParcel, info,
                     BinderSmoke.class.getClassLoader());
@@ -92,10 +95,33 @@ public final class BinderSmoke {
             AidlParcelCodec.writeReply(reply, info, value);
             reply.setDataPosition(0);
             reply.readException();
-            PackageInfo read = reply.readParcelable(BinderSmoke.class.getClassLoader());
+            // Reply Parcelable must use typed-object wire: presence int then
+            // the body, which readTypedObject(CREATOR) understands.
+            int present = reply.readInt();
+            PackageInfo read = present == 0 ? null : PackageInfo.CREATOR.createFromParcel(reply);
             if (read == null || !"com.example.a".equals(read.packageName)) return false;
         } finally {
             reply.recycle();
+        }
+        // Null Parcelable arguments/returns must be encoded as presence 0.
+        Parcel nullArgParcel = Parcel.obtain();
+        try {
+            nullArgParcel.writeInt(0);
+            nullArgParcel.setDataPosition(0);
+            Object[] arg = AidlParcelCodec.readArguments(nullArgParcel, info,
+                    BinderSmoke.class.getClassLoader());
+            if (arg[0] != null) return false;
+        } finally {
+            nullArgParcel.recycle();
+        }
+        Parcel nullReply = Parcel.obtain();
+        try {
+            AidlParcelCodec.writeReply(nullReply, info, null);
+            nullReply.setDataPosition(0);
+            nullReply.readException();
+            if (nullReply.readInt() != 0) return false;
+        } finally {
+            nullReply.recycle();
         }
         Parcel arrayReply = Parcel.obtain();
         try {

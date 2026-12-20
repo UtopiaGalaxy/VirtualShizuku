@@ -87,7 +87,14 @@ public final class AidlParcelCodec {
         if (type == short.class || type == Short.class) return (short) data.readInt();
         if (type == char.class || type == Character.class) return (char) data.readInt();
         if (type == String.class) return data.readString();
-        if (Parcelable.class.isAssignableFrom(type)) return data.readParcelable(loader);
+        if (Parcelable.class.isAssignableFrom(type)) {
+            // AIDL writes Parcelable arguments with writeTypedObject: a
+            // presence int followed by the Parcelable body, with no class
+            // name. readTypedObject(CREATOR) is wire-identical; spelled out
+            // here so the codec also works on API 23-28 runtimes.
+            if (data.readInt() == 0) return null;
+            return creator(type).createFromParcel(data);
+        }
         if (type == int[].class) return data.createIntArray();
         if (type == long[].class) return data.createLongArray();
         if (type == boolean[].class) return data.createBooleanArray();
@@ -145,7 +152,15 @@ public final class AidlParcelCodec {
             return;
         }
         if (Parcelable.class.isAssignableFrom(type)) {
-            reply.writeParcelable((Parcelable) result, flags);
+            // Match AIDL writeTypedObject(result, flags): presence int and
+            // the Parcelable body only. writeParcelable writes the class name
+            // too, which AIDL proxies cannot read.
+            if (result == null) {
+                reply.writeInt(0);
+            } else {
+                reply.writeInt(1);
+                ((Parcelable) result).writeToParcel(reply, flags);
+            }
             return;
         }
         if (type == int[].class) { reply.writeIntArray((int[]) result); return; }

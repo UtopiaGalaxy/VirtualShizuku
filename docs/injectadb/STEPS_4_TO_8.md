@@ -29,14 +29,17 @@ build environment and a device.
   the freeze state.
 - Step 6 transactRemote routing: `RemoteTransactRouter` dispatches by
   descriptor with policy + audit; unknown descriptors denied, never
-  forwarded to real system services. Per-descriptor handlers that marshal
-  Parcel arguments for IPackageManager/IActivityManager/etc. are the
-  next layer, to be written against each Android version's AIDL shapes
-  and validated on device/CI.
-  Phase 3A now provides target-aware routing, runtime
-  `Stub.TRANSACTION_*` resolution, a common Parcel codec, and read-only
-  `IPackageManager` support through enabled Bcore proxy hooks; see
-  `BINDER_ROUTING.md`.
+  forwarded to real system services.
+  Phase 3A provides target-aware routing, runtime `Stub.TRANSACTION_*`
+  resolution, a common Parcel codec, and read-only `IPackageManager`
+  support through enabled Bcore proxy hooks.
+  Phase 2.3 (4.1.0) adds direct handlers for `IPackageManager` writes,
+  `IActivityManager` force-stop/kill/suspend, `IWindowManager`,
+  `IInputManager`, `IClipboard` and `IAppOpsService` writes. Direct
+  handlers decode AIDL typed objects and mutate the shared
+  `VirtualPackageService`/`VirtualActivityService`/`VirtualSystemServices`,
+  so shell and Binder paths see one state; uncovered codes return explicit
+  Binder exceptions. See `BINDER_ROUTING.md`.
 - Step 7 UserService: `UserServiceRegistry` with add/peek/remove/daemon
   semantics; VirtualShizukuService parses UserServiceArgs bundles and
   delivers the binder via IShizukuServiceConnection.connected. The
@@ -48,6 +51,22 @@ build environment and a device.
 - Step 8 Agent: `AgentCapabilities` policy gate in front of an injected
   DeviceBridge (tap/swipe/key/text/screenshot/UI tree with bounds checks
   and redaction hooks), wired as the Virtual Shell device sink.
+
+## Phase 2.4 shell completeness (4.1.0)
+
+- `newProcess` returns an asynchronous `IRemoteProcess` backed by
+  `VirtualShellProcess`: stdin/stdout/stderr pipes, continuous output,
+  `waitFor`/`waitForTimeout`/`exitValue`/`alive`/`destroy`. `sh -c` runs a
+  script; `sh` runs an interactive line-oriented shell preserving
+  cwd/environment/exit status; other argv runs one command.
+- A pure-Java `ShellInterpreter` implements quoting, `$VAR`/`${VAR}`/`$?`,
+  `export`/`unset`/`env`, `cd`/`pwd`, `;`, `&&`, `||`, pipelines and
+  `<`/`>`/`>>`/`2>`/`2>>`/`2>&1`/`&>` redirections.
+- Chunked transfer: `VirtualFileTransfer` sessions enforce a 256 KiB chunk
+  cap; IShizukuService transactions 200-208 expose root, push, pull and
+  sync-list; shell commands `push`, `pull`, `sync`, `external-root` move
+  files between the host app's external transfer root
+  (`/sdcard/vshizuku-transfer`) and container paths.
 
 
 ## Stage 3 debug update

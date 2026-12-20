@@ -22,4 +22,27 @@ public final class VirtualDisplayService {
     public void setPhysicalDensity(int density) { state.setDisplayDensity(density); }
     public void setOverrideDensity(int density) { state.setOverrideDisplayDensity(density); }
     public void resetOverrideDensity() { state.resetOverrideDisplayDensity(); }
+
+    public int rotation() { return state.userRotation(); }
+
+    /** Set the user rotation (0..3); invalid values are ignored. */
+    public void setRotation(int rotation) { state.setUserRotation(rotation); }
+
+    /**
+     * Freeze the display to {@code rotation} (0..3), or to the current user
+     * rotation when {@code rotation == -1}.
+     */
+    public void freezeRotation(int rotation) {
+        if (rotation != -1) {
+            if (rotation < 0 || rotation > 3) {
+                throw new IllegalArgumentException("Invalid rotation: " + rotation);
+            }
+            state.setUserRotation(rotation);
+        }
+        state.setRotationFrozen(true);
+    }
+
+    public void thawRotation() { state.setRotationFrozen(false); }
+
+    public boolean isRotationFrozen() { return state.rotationFrozen(); }
 }

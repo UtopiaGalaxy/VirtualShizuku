@@ -197,6 +197,26 @@ public final class VirtualPackageService {
         return !disabled.contains(targetPackage);
     }
 
+    /**
+     * Virtual packages whose container uid matches {@code uid}. Used by
+     * uid-based Binder operations (AppOps setUidMode, ActivityManager killUid).
+     * Returns an empty list when the container cannot report package uids.
+     */
+    public List<String> packagesForUid(String requestingPackage, int uid) {
+        if (uid < 0) return Collections.emptyList();
+        List<String> installed = container.listVirtualPackages(requestingPackage);
+        if (installed == null || installed.isEmpty()) return Collections.emptyList();
+        List<String> result = new ArrayList<>();
+        for (String name : installed) {
+            if (name == null || ANDROID_PACKAGE.equals(name)) continue;
+            if (container.getPackageUid(requestingPackage, name) == uid) {
+                result.add(name);
+            }
+        }
+        Collections.sort(result);
+        return result;
+    }
+
     public boolean setHidden(String requestingPackage, String targetPackage, boolean hide) {
         if (targetPackage == null || ANDROID_PACKAGE.equals(targetPackage)
                 || !isInstalled(requestingPackage, targetPackage)) return false;

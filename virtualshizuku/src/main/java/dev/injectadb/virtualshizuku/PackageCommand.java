@@ -51,7 +51,7 @@ public final class PackageCommand extends SchemaCommand {
                 .handle((ctx, args) -> installCreate(packages, ctx.pkg, args));
         root.node("install-write").capability(Capability.PACKAGE_INSTALL)
                 .value("-S", "-p")
-                .handle((ctx, args) -> installWrite(packages, ctx.pkg, args, ctx.stdin));
+                .handle((ctx, args) -> installWrite(packages, ctx.pkg, args, ctx));
         root.node("install-commit").capability(Capability.PACKAGE_INSTALL)
                 .handle((ctx, args) -> installCommit(packages, ctx.pkg, args));
         root.node("install-abandon").capability(Capability.PACKAGE_INSTALL)
@@ -155,9 +155,10 @@ public final class PackageCommand extends SchemaCommand {
         int userId = args.userId();
         if (userId < 0) return error("pm install: invalid --user\n");
         if (apk == null || "-".equals(apk)) {
-            if (context.stdin == null) return error("pm install: missing apk\n");
+            byte[] stdin = context.readStdin();
+            if (stdin == null) return error("pm install: missing apk\n");
             return installResult(packages.installStreaming(requestingPackage,
-                    context.stdin, args.has("-r"), args.has("-d"),
+                    stdin, args.has("-r"), args.has("-d"),
                     args.has("-g"), userId));
         }
         VirtualContainer.InstallSessionResult result = packages.install(
@@ -184,7 +185,7 @@ public final class PackageCommand extends SchemaCommand {
     private static ShellCommandHandler.ShellResult installWrite(VirtualPackageService packages,
                                                                 String requestingPackage,
                                                                 ParsedArgs args,
-                                                                byte[] stdin) {
+                                                                CommandContext context) {
         List<String> pos = args.positionals();
         if (pos.size() < 2) {
             return error("pm install-write: usage <sessionId> <splitName> [path]\n");
@@ -199,6 +200,7 @@ public final class PackageCommand extends SchemaCommand {
         String path = pos.size() >= 3 ? pos.get(2) : null;
         boolean written;
         if (path == null || "-".equals(path)) {
+            byte[] stdin = context.readStdin();
             if (stdin == null || stdin.length == 0) {
                 return new ShellCommandHandler.ShellResult(1, "",
                         "Failure [INSTALL_FAILED_INVALID_APK: no apk path or stdin]\n");

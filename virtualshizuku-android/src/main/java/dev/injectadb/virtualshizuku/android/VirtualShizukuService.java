@@ -6,7 +6,9 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 
+import dev.injectadb.api.Capability;
 import dev.injectadb.api.ShellCommandHandler;
+import dev.injectadb.virtualshizuku.VirtualFileTransfer;
 import dev.injectadb.virtualshizuku.VirtualShell;
 import dev.injectadb.virtualshizuku.router.RemoteTransactRouter;
 import dev.injectadb.virtualshizuku.userservice.UserServiceRegistry;
@@ -16,6 +18,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * VirtualShizuku server binder: impersonates IShizukuService inside the
@@ -69,6 +72,11 @@ public final class VirtualShizukuService extends Binder {
     private final Map<Integer, String> pidToPackage = new ConcurrentHashMap<>();
     private final Map<String, String> properties = new ConcurrentHashMap<>();
     private final Set<String> rationaleShown = new HashSet<>();
+    private final Map<Integer, VirtualFileTransfer.PushSession> pushSessions =
+            new ConcurrentHashMap<>();
+    private final Map<Integer, VirtualFileTransfer.PullSession> pullSessions =
+            new ConcurrentHashMap<>();
+    private final AtomicInteger nextTransferId = new AtomicInteger(1);
     private volatile RemoteTransactRouter router;
     private volatile UserServiceRegistry userServices;
     private volatile PackageIdentity packageIdentity;
@@ -193,16 +201,15 @@ public final class VirtualShizukuService extends Binder {
                 String pkg = callingPackage();
                 enforceGranted(pkg);
                 String[] cmd = data.createStringArray();
-                data.createStringArray(); // env, accepted and ignored for now
-                data.readString();        // dir
-                String commandLine = cmd != null ? dev.injectadb.api.Compat.join(" ", cmd) : "";
-                // Strip a leading shell invocation: sh -c '...'
-                if (cmd != null && cmd.length >= 3 && (cmd[0].endsWith("sh")) && cmd[1].equals("-c")) {
-                    commandLine = cmd[2];
+                String[] env = data.createStringArray();
+                String dir = data.readString();
+                try {
+                    RemoteProcessStub process = RemoteProcessStub.start(shell, pkg, cmd, env, dir);
+                    reply.writeNoException();
+                    reply.writeStrongBinder(process);
+                } catch (Throwable t) {
+                    reply.writeException(asException(t));
                 }
-                ShellCommandHandler.ShellResult result = shell.execute(pkg, commandLine);
-                reply.writeNoException();
-                reply.writeStrongBinder(new RemoteProcessStub(result));
                 return true;
             }
             case ShizukuProtocol.TX_GET_SELINUX_CONTEXT:
@@ -341,9 +348,164 @@ public final class VirtualShizukuService extends Binder {
                 data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
                 if (reply != null) reply.writeNoException();
                 return true;
+            case ShizukuProtocol.TX_FILE_ROOT:
+            case ShizukuProtocol.TX_FILE_PUSH_START:
+            case ShizukuProtocol.TX_FILE_PUSH_WRITE:
+            case ShizukuProtocol.TX_FILE_PUSH_FINISH:
+            case ShizukuProtocol.TX_FILE_PUSH_ABORT:
+            case ShizukuProtocol.TX_FILE_PULL_START:
+            case ShizukuProtocol.TX_FILE_PULL_READ:
+            case ShizukuProtocol.TX_FILE_PULL_FINISH:
+            case ShizukuProtocol.TX_FILE_SYNC_LIST:
+                data.enforceInterface(ShizukuProtocol.DESCRIPTOR);
+                handleFileTransfer(callingPackage(), code, data, reply);
+                return true;
             default:
                 return super.onTransact(code, data, reply, flags);
         }
+    }
+
+    /**
+     * Chunked external<->container transfer transactions. Every chunk is
+     * bounded by {@link ShizukuProtocol#MAX_TRANSFER_CHUNK} (256 KiB), well
+     * under Binder's ~1 MiB transaction limit. Unknown sessions, oversized
+     * chunks and policy denials are reported as Binder exceptions; nothing is
+     * silently truncated or reported as success.
+     */
+    private void handleFileTransfer(String pkg, int code, Parcel data, Parcel reply) {
+        try {
+            enforceGranted(pkg);
+            switch (code) {
+                case ShizukuProtocol.TX_FILE_ROOT: {
+                    if (!shell.checkPolicy(pkg, Capability.FILE_ACCESS,
+                            "file transfer root")) {
+                        throw new SecurityException("VirtualShizuku: denied by policy: "
+                                + "file transfer root");
+                    }
+                    String root = shell.container().resolveExternalPath(pkg, ".");
+                    reply.writeNoException();
+                    reply.writeString(root != null ? root : "");
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PUSH_START: {
+                    String path = data.readString();
+                    boolean append = data.readInt() != 0;
+                    if (!shell.checkPolicy(pkg, Capability.FILE_ACCESS,
+                            "file transfer push " + path)) {
+                        throw new SecurityException("VirtualShizuku: denied by policy: "
+                                + "file transfer push " + path);
+                    }
+                    VirtualFileTransfer.PushSession session =
+                            shell.fileTransfer().openPush(pkg, path, append);
+                    int id = nextTransferId.getAndIncrement();
+                    pushSessions.put(id, session);
+                    reply.writeNoException();
+                    reply.writeInt(id);
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PUSH_WRITE: {
+                    int id = data.readInt();
+                    byte[] chunk = data.createByteArray();
+                    VirtualFileTransfer.PushSession session = pushSessions.get(id);
+                    if (session == null) {
+                        throw new IllegalArgumentException("unknown push session: " + id);
+                    }
+                    if (chunk == null) chunk = new byte[0];
+                    if (chunk.length > ShizukuProtocol.MAX_TRANSFER_CHUNK) {
+                        throw new IllegalArgumentException("chunk too large: "
+                                + chunk.length + " > " + ShizukuProtocol.MAX_TRANSFER_CHUNK);
+                    }
+                    int written = session.write(chunk);
+                    reply.writeNoException();
+                    reply.writeInt(written);
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PUSH_FINISH: {
+                    int id = data.readInt();
+                    VirtualFileTransfer.PushSession session = pushSessions.remove(id);
+                    if (session == null) {
+                        throw new IllegalArgumentException("unknown push session: " + id);
+                    }
+                    long total;
+                    try {
+                        total = session.finish();
+                    } catch (Throwable t) {
+                        session.abort();
+                        throw t;
+                    }
+                    reply.writeNoException();
+                    reply.writeLong(total);
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PUSH_ABORT: {
+                    int id = data.readInt();
+                    VirtualFileTransfer.PushSession session = pushSessions.remove(id);
+                    if (session != null) session.abort();
+                    reply.writeNoException();
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PULL_START: {
+                    String path = data.readString();
+                    if (!shell.checkPolicy(pkg, Capability.FILE_ACCESS,
+                            "file transfer pull " + path)) {
+                        throw new SecurityException("VirtualShizuku: denied by policy: "
+                                + "file transfer pull " + path);
+                    }
+                    VirtualFileTransfer.PullSession session =
+                            shell.fileTransfer().openPull(pkg, path);
+                    int id = nextTransferId.getAndIncrement();
+                    pullSessions.put(id, session);
+                    reply.writeNoException();
+                    reply.writeInt(id);
+                    reply.writeLong(session.size());
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PULL_READ: {
+                    int id = data.readInt();
+                    int maxLen = data.readInt();
+                    if (maxLen < 1 || maxLen > ShizukuProtocol.MAX_TRANSFER_CHUNK) {
+                        throw new IllegalArgumentException("maxLen must be between 1 and "
+                                + ShizukuProtocol.MAX_TRANSFER_CHUNK + ": " + maxLen);
+                    }
+                    VirtualFileTransfer.PullSession session = pullSessions.get(id);
+                    if (session == null) {
+                        throw new IllegalArgumentException("unknown pull session: " + id);
+                    }
+                    byte[] chunk = session.read(maxLen);
+                    reply.writeNoException();
+                    reply.writeByteArray(chunk != null ? chunk : new byte[0]);
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_PULL_FINISH: {
+                    int id = data.readInt();
+                    VirtualFileTransfer.PullSession session = pullSessions.remove(id);
+                    if (session != null) session.close();
+                    reply.writeNoException();
+                    return;
+                }
+                case ShizukuProtocol.TX_FILE_SYNC_LIST: {
+                    String path = data.readString();
+                    if (!shell.checkPolicy(pkg, Capability.FILE_ACCESS,
+                            "file transfer sync-list " + path)) {
+                        throw new SecurityException("VirtualShizuku: denied by policy: "
+                                + "file transfer sync-list " + path);
+                    }
+                    String[] entries = shell.fileTransfer().listTree(pkg, path);
+                    reply.writeNoException();
+                    reply.writeStringArray(entries);
+                    return;
+                }
+                default:
+                    throw new IllegalArgumentException("unknown transfer transaction: " + code);
+            }
+        } catch (Throwable t) {
+            reply.writeException(asException(t));
+        }
+    }
+
+    private static Exception asException(Throwable t) {
+        if (t instanceof Exception) return (Exception) t;
+        return new RuntimeException(t);
     }
 
     private UserServiceRegistry.Args parseUserServiceArgs(String pkg, Bundle args) {

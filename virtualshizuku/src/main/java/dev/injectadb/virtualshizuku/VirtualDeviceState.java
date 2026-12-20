@@ -50,6 +50,8 @@ public final class VirtualDeviceState {
     private String overrideDisplaySize;
     private int displayDensity = 420;
     private Integer overrideDisplayDensity;
+    private int userRotation = 0;
+    private boolean rotationFrozen;
     private boolean lockscreenDisabled;
     private boolean wifiEnabled = true;
     private boolean dataEnabled = true;
@@ -214,6 +216,10 @@ public final class VirtualDeviceState {
                     int v = intValue(value, -1);
                     if (v > 0) overrideDisplayDensity = v;
                 }
+            } else if ("userRotation".equals(name)) {
+                userRotation = clampInt(intValue(value, userRotation), 0, 3);
+            } else if ("rotationFrozen".equals(name)) {
+                rotationFrozen = Boolean.parseBoolean(value);
             } else if ("lockscreenDisabled".equals(name)) {
                 lockscreenDisabled = Boolean.parseBoolean(value);
             } else if ("wifiEnabled".equals(name)) {
@@ -254,6 +260,8 @@ public final class VirtualDeviceState {
         p.setProperty("displayDensity", String.valueOf(displayDensity));
         p.setProperty("overrideDisplayDensity",
                 overrideDisplayDensity != null ? String.valueOf(overrideDisplayDensity) : "");
+        p.setProperty("userRotation", String.valueOf(userRotation));
+        p.setProperty("rotationFrozen", String.valueOf(rotationFrozen));
         p.setProperty("lockscreenDisabled", String.valueOf(lockscreenDisabled));
         p.setProperty("wifiEnabled", String.valueOf(wifiEnabled));
         p.setProperty("dataEnabled", String.valueOf(dataEnabled));
@@ -373,6 +381,23 @@ public final class VirtualDeviceState {
 
     public int effectiveDisplayDensity() {
         return overrideDisplayDensity != null ? overrideDisplayDensity : displayDensity;
+    }
+
+    public int userRotation() {
+        return userRotation;
+    }
+
+    public void setUserRotation(final int rotation) {
+        if (rotation < 0 || rotation > 3) return;
+        mutate(() -> userRotation = rotation);
+    }
+
+    public boolean rotationFrozen() {
+        return rotationFrozen;
+    }
+
+    public void setRotationFrozen(final boolean frozen) {
+        mutate(() -> rotationFrozen = frozen);
     }
 
     public void setFeatures(final List<String> names) {

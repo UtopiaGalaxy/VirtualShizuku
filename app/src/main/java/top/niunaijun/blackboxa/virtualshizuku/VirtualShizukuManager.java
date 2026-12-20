@@ -99,11 +99,19 @@ public final class VirtualShizukuManager {
         this.service = new VirtualShizukuService(shell, store, this::promptPermission, null);
         RemoteTransactRouter router = new RemoteTransactRouter(policy);
         VirtualProxyTransactHandler proxyHandler =
-                new VirtualProxyTransactHandler(shell.services().packages);
+                new VirtualProxyTransactHandler(shell);
         router.register(RemoteTransactRouter.Descriptors.PACKAGE_MANAGER,
                 Capability.PACKAGE_VISIBILITY, proxyHandler);
         router.register(RemoteTransactRouter.Descriptors.APP_OPS,
                 Capability.APP_OPS_READ, proxyHandler);
+        router.register(RemoteTransactRouter.Descriptors.ACTIVITY_MANAGER,
+                Capability.APP_SCHEDULING, proxyHandler);
+        router.register(RemoteTransactRouter.Descriptors.WINDOW_MANAGER,
+                Capability.SETTINGS_WRITE, proxyHandler);
+        router.register(RemoteTransactRouter.Descriptors.INPUT_MANAGER,
+                Capability.INPUT_INJECTION, proxyHandler);
+        router.register(RemoteTransactRouter.Descriptors.CLIPBOARD,
+                Capability.CLIPBOARD, proxyHandler);
         this.service.setRouter(router);
         this.service.setUserServiceRegistry(new UserServiceRegistry(userServiceHost()));
         // Warm the dedicated :vshizuku process in the background so the

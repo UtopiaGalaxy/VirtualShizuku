@@ -32,7 +32,7 @@ final class VirtualFileCommands {
     private final VirtualFileService files;
     private final VirtualActivityService activities;
     private final ThreadLocal<String> currentCwd = new ThreadLocal<>();
-    private final ThreadLocal<byte[]> currentStdin = new ThreadLocal<>();
+    private final ThreadLocal<CommandContext.StdinSource> currentStdin = new ThreadLocal<>();
 
     VirtualFileCommands(VirtualFileService files, VirtualActivityService activities) {
         this.files = files;
@@ -86,7 +86,7 @@ final class VirtualFileCommands {
                 .capability(Capability.FILE_ACCESS);
         if (values != null) builder.value(values);
         if (flags != null) builder.flag(flags);
-        builder.handle((ctx, args) -> run(ctx.pkg, name, ctx.args, ctx.stdin, ctx.cwd));
+        builder.handle((ctx, args) -> run(ctx.pkg, name, ctx.args, ctx::readStdin, ctx.cwd));
         out.add(new SchemaCommand(builder.build()));
     }
 
@@ -98,11 +98,16 @@ final class VirtualFileCommands {
     }
 
     ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args) {
-        return run(pkg, cmd, args, null, null);
+        return run(pkg, cmd, args, fixedStdin(null), null);
     }
 
     ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args,
                                         byte[] stdin, String cwd) {
+        return run(pkg, cmd, args, fixedStdin(stdin), cwd);
+    }
+
+    ShellCommandHandler.ShellResult run(String pkg, String cmd, String[] args,
+                                        CommandContext.StdinSource stdin, String cwd) {
         currentCwd.set(cwd);
         currentStdin.set(stdin);
         try {
@@ -111,6 +116,20 @@ final class VirtualFileCommands {
             currentCwd.remove();
             currentStdin.remove();
         }
+    }
+
+    private static CommandContext.StdinSource fixedStdin(final byte[] stdin) {
+        return new CommandContext.StdinSource() {
+            @Override public byte[] read() {
+                return stdin;
+            }
+        };
+    }
+
+    /** Read the current command's stdin only when a handler actually needs it. */
+    private byte[] stdinBytes() {
+        CommandContext.StdinSource source = currentStdin.get();
+        return source != null ? source.read() : null;
     }
 
     private ShellCommandHandler.ShellResult dispatch(String pkg, String cmd, String[] args) {
@@ -201,13 +220,13 @@ final class VirtualFileCommands {
 
     private ShellCommandHandler.ShellResult cat(String pkg, String[] args) {
         if (args.length == 0) {
-            byte[] stdin = currentStdin.get();
+            byte[] stdin = stdinBytes();
             return ShellCommandHandler.ShellResult.ok(stdin != null ? stdin : new byte[0]);
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (String p : args) {
             if (p.equals("-")) {
-                byte[] stdin = currentStdin.get();
+                byte[] stdin = stdinBytes();
                 if (stdin != null) out.write(stdin, 0, stdin.length);
                 continue;
             }
@@ -473,7 +492,7 @@ final class VirtualFileCommands {
         for (String name : inputs) {
             String text;
             if (name.equals("-")) {
-                byte[] stdin = currentStdin.get();
+                byte[] stdin = stdinBytes();
                 text = new String(stdin != null ? stdin : new byte[0],
                         java.nio.charset.StandardCharsets.UTF_8);
             } else {
@@ -545,7 +564,7 @@ final class VirtualFileCommands {
         for (String p : files) {
             byte[] data;
             if (p.equals("-")) {
-                byte[] stdin = currentStdin.get();
+                byte[] stdin = stdinBytes();
                 data = stdin != null ? stdin : new byte[0];
             } else {
                 File f = resolve(pkg, p);
@@ -604,7 +623,7 @@ final class VirtualFileCommands {
             String text;
             long byteCount;
             if (p.equals("-")) {
-                byte[] data = currentStdin.get();
+                byte[] data = stdinBytes();
                 if (data == null) data = new byte[0];
                 byteCount = data.length;
                 text = new String(data, java.nio.charset.StandardCharsets.UTF_8);

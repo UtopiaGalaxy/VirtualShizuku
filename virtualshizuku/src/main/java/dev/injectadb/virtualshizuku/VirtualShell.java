@@ -6,22 +6,29 @@ import dev.injectadb.api.ShellCommandHandler;
 import dev.injectadb.api.VirtualContainer;
 import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.util.ArrayList;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Virtual Shell entry point.
  *
- * <p>Shell syntax is intentionally delegated to the real {@code sh} by the
- * UserService exec hook; this class only interprets parsed argv. Each command
- * family is a {@link VirtualCommand} registered in a {@link CommandRouter},
- * with state shared through {@link VirtualDeviceState}. File utilities and
- * unknown fallbacks still go through {@link VirtualFileCommands}.</p>
+ * <p>Command lines are parsed and executed by the pure-Java
+ * {@link ShellInterpreter} (quoting, variables, pipelines, redirections,
+ * builtins, {@code ;}/{@code &&}/{@code ||}). Each command family is a
+ * {@link VirtualCommand} registered in a {@link CommandRouter}, with state
+ * shared through {@link VirtualDeviceState}. File utilities and unknown
+ * fallbacks still go through {@link VirtualFileCommands}.</p>
  */
 public final class VirtualShell {
     public static final int VIRTUAL_SHELL_UID = 2000;
+    /** Default working directory for shell executions without an explicit cwd. */
+    public static final String DEFAULT_CWD = ShellPaths.DEFAULT_CWD;
 
     /** Sink for input/screenshot/UI-tree operations routed to injected clients. */
     public interface DeviceSink {
@@ -64,6 +71,8 @@ public final class VirtualShell {
     private final VirtualDeviceState state;
     private final VirtualSystemServices services;
     private final VirtualFileCommands files;
+    private final VirtualFileTransfer transfer;
+    private final ShellInterpreter interpreter;
     private final CommandRouter router = new CommandRouter();
 
     public VirtualShell(VirtualContainer container, PolicyEngine policy, DeviceSink device) {
@@ -87,6 +96,8 @@ public final class VirtualShell {
         this.state = state;
         this.services = new VirtualSystemServices(container, state);
         this.files = new VirtualFileCommands(services.files, services.activities);
+        this.transfer = new VirtualFileTransfer(container, services.files);
+        this.interpreter = new ShellInterpreter(this);
         registerCommands();
     }
 
@@ -110,6 +121,8 @@ public final class VirtualShell {
         router.register(new ScreencapCommand(device, services.files));
         router.register(new UiAutomatorCommand(device, services.files));
         for (VirtualCommand command : files.commands()) router.register(command);
+        for (VirtualCommand command : FileTransferCommands.create(this)) router.register(command);
+        router.register(new ClipboardCommand(services.clipboard));
         router.register(new CmdCommand(router));
     }
 
@@ -146,8 +159,72 @@ public final class VirtualShell {
         return router.allNames();
     }
 
+    /** Sink for input/screenshot/UI-tree operations routed to injected clients. */
+    public DeviceSink deviceSink() {
+        return device;
+    }
+
+    /** Shared chunked transfer helper (sessions + recursive listing). */
+    public VirtualFileTransfer fileTransfer() {
+        return transfer;
+    }
+
+    /**
+     * Run the policy check and audit for one operation and return the raw
+     * decision (so callers can distinguish DENY from CONFIRM_WITH_USER).
+     */
+    PolicyEngine.Decision decide(String pkg, Capability capability, String detail) {
+        PolicyEngine.Decision decision = policy.check(pkg, capability, detail);
+        policy.audit(pkg, capability, detail, decision);
+        return decision;
+    }
+
+    /**
+     * Policy check + audit. Returns true iff the decision is ALLOW; DENY and
+     * CONFIRM_WITH_USER both return false.
+     */
+    public boolean checkPolicy(String pkg, Capability capability, String detail) {
+        return decide(pkg, capability, detail) == PolicyEngine.Decision.ALLOW;
+    }
+
+    /** Owning container (used by Binder file-transfer transactions). */
+    public VirtualContainer container() {
+        return container;
+    }
+
+    ShellInterpreter interpreter() {
+        return interpreter;
+    }
+
+    /**
+     * Construct and start a virtual process running the shell interpreter.
+     * Returns immediately; the command runs on a worker thread. The caller
+     * owns stdin/stdout/stderr; the process closes them when it finishes.
+     *
+     * <p>{@code cmd} forms: {@code {"sh","-c","<script>"}} runs a script,
+     * {@code {"sh"}} (or a first token ending in {@code /sh} with no
+     * {@code -c}) runs an interactive line-by-line shell, and any other argv
+     * runs that command once. {@code env} is an array of {@code K=V} strings
+     * merged over the shell defaults; {@code dir} null/empty means
+     * {@link #DEFAULT_CWD}.</p>
+     */
+    public VirtualShellProcess startProcess(String pkg, String[] cmd, String[] env, String dir,
+                                            InputStream stdin, OutputStream stdout,
+                                            OutputStream stderr) {
+        VirtualShellProcess process = new VirtualShellProcess(this, pkg, cmd, env, dir,
+                stdin, stdout, stderr);
+        process.start();
+        return process;
+    }
+
+    /**
+     * Execute a command line with full shell semantics (quotes, variables,
+     * {@code ;} / {@code &&} / {@code ||}, pipelines, redirections, builtins).
+     * A null/empty {@code cwd} defaults to {@link #DEFAULT_CWD} so relative
+     * paths work; a null/empty environment receives the default shell env.
+     */
     public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine) {
-        return execute(requestingPackage, commandLine, null, null);
+        return execute(requestingPackage, commandLine, null, null, null);
     }
 
     /**
@@ -155,53 +232,62 @@ public final class VirtualShell {
      * quotes and regexes survive).
      */
     public ShellCommandHandler.ShellResult executeArgs(String requestingPackage, String[] argv) {
-        return executeArgs(requestingPackage, argv, null, null);
+        return executeArgs(requestingPackage, argv, null, null, null);
     }
 
     public ShellCommandHandler.ShellResult executeArgs(String requestingPackage, String[] argv,
                                                        byte[] stdin, String cwd) {
-        if (argv == null || argv.length == 0) return ShellCommandHandler.ShellResult.ok("");
-        List<String> tokens = new ArrayList<>();
-        for (String arg : argv) if (arg != null) tokens.add(arg);
-        if (tokens.isEmpty()) return ShellCommandHandler.ShellResult.ok("");
-        return executeTokens(requestingPackage, tokens, stdin, cwd);
+        return executeArgs(requestingPackage, argv, stdin, cwd, null);
+    }
+
+    public ShellCommandHandler.ShellResult executeArgs(String requestingPackage, String[] argv,
+                                                       byte[] stdin, String cwd,
+                                                       Map<String, String> env) {
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+        InputStream in = stdin != null ? new ByteArrayInputStream(stdin) : null;
+        ShellInterpreter.Session session = new ShellInterpreter.Session(cwd, env);
+        int code = interpreter.runArgv(requestingPackage, argv, in, stdout, stderr, session);
+        return ShellCommandHandler.ShellResult.fromBytes(code,
+                stdout.toByteArray(), stderr.toByteArray());
     }
 
     public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine,
                                                    byte[] stdin, String cwd) {
+        return execute(requestingPackage, commandLine, stdin, cwd, null);
+    }
+
+    public ShellCommandHandler.ShellResult execute(String requestingPackage, String commandLine,
+                                                   byte[] stdin, String cwd,
+                                                   Map<String, String> env) {
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
-        int exit = 0;
-        for (String segment : ShellParser.splitSegments(commandLine)) {
-            List<String> tokens = ShellParser.tokenize(segment);
-            if (tokens.isEmpty()) continue;
-            ShellCommandHandler.ShellResult result =
-                    executeTokens(requestingPackage, tokens, stdin, cwd);
-            writeAll(stdout, result.stdoutBytes);
-            writeAll(stderr, result.stderrBytes);
-            if (result.exitCode != 0) {
-                return ShellCommandHandler.ShellResult.fromBytes(result.exitCode,
-                        stdout.toByteArray(), stderr.toByteArray());
-            }
-            exit = result.exitCode;
-        }
-        return ShellCommandHandler.ShellResult.fromBytes(exit,
+        InputStream in = stdin != null ? new ByteArrayInputStream(stdin) : null;
+        ShellInterpreter.Session session = new ShellInterpreter.Session(cwd, env);
+        int code = interpreter.run(requestingPackage,
+                commandLine != null ? commandLine : "", in, stdout, stderr, session);
+        return ShellCommandHandler.ShellResult.fromBytes(code,
                 stdout.toByteArray(), stderr.toByteArray());
     }
 
-    private static void writeAll(ByteArrayOutputStream out, byte[] data) {
-        if (data != null && data.length > 0) out.write(data, 0, data.length);
-    }
-
-    private ShellCommandHandler.ShellResult executeTokens(String pkg, List<String> tokens,
-                                                           byte[] stdin, String cwd) {
-        String cmd = tokens.get(0);
-        String[] args = tokens.subList(1, tokens.size()).toArray(new String[0]);
-        CommandContext context = new CommandContext(cmd, pkg, args, stdin, cwd);
+    /**
+     * Execute one non-builtin command through the command router / file
+     * utilities with the standard policy check and device-state lock. The
+     * interpreter calls this after resolving builtins and redirections.
+     */
+    ShellCommandHandler.ShellResult executeSimpleCommand(String pkg, String[] argv,
+                                                        byte[] stdin, InputStream stdinStream,
+                                                        String cwd, Map<String, String> env) {
+        if (argv == null || argv.length == 0) return ShellCommandHandler.ShellResult.ok("");
+        String cmd = argv[0];
+        String[] args = argv.length > 1
+                ? Arrays.copyOfRange(argv, 1, argv.length) : new String[0];
+        CommandContext context = new CommandContext(cmd, pkg, args, stdin, stdinStream,
+                cwd, env);
         VirtualCommand command = router.find(cmd);
         Capability capability = command != null
                 ? command.capability(context) : capabilityFor(cmd, args);
-        String segment = dev.injectadb.api.Compat.join(" ", tokens.toArray(new String[0]));
+        String segment = dev.injectadb.api.Compat.join(" ", argv);
         PolicyEngine.Decision decision = policy.check(pkg, capability, segment);
         policy.audit(pkg, capability, segment, decision);
         if (decision == PolicyEngine.Decision.DENY) {
@@ -212,9 +298,15 @@ public final class VirtualShell {
                     "Confirmation required: " + segment + "\n");
         }
         state.reload();
+        if (command != null && "sleep".equals(cmd)) {
+            // sleep never touches device state; don't hold the shared state
+            // monitor while it blocks, so other virtual processes stay live.
+            return command.execute(context);
+        }
         synchronized (state) {
             if (command != null) return command.execute(context);
-            ShellCommandHandler.ShellResult fileResult = files.run(pkg, cmd, args, stdin, cwd);
+            ShellCommandHandler.ShellResult fileResult =
+                    files.run(pkg, cmd, args, context::readStdin, cwd);
             if (fileResult != null) return fileResult;
             return new ShellCommandHandler.ShellResult(127, "",
                     "Unsupported in VirtualShizuku yet: " + cmd + "\n");
@@ -227,6 +319,7 @@ public final class VirtualShell {
             case "mv": case "cp": case "chmod": case "readlink": case "realpath":
             case "find": case "grep": case "head": case "tail": case "wc": case "df":
             case "du": case "printf": case "test": case "[": case "true": case "false":
+            case "push": case "pull": case "sync": case "external-root":
                 return Capability.FILE_ACCESS;
             case "screenrecord":
                 return Capability.SCREENSHOT;

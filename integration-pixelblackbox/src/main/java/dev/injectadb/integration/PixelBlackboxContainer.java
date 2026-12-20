@@ -103,6 +103,10 @@ public final class PixelBlackboxContainer implements VirtualContainer {
             "top.niunaijun.blackbox.utils.VirtualPermissionStore";
     private static final String ENVIRONMENT =
             "top.niunaijun.blackbox.core.env.BEnvironment";
+    private static final String VIRTUAL_CLIPBOARD =
+            "top.niunaijun.blackbox.privacy.VirtualClipboard";
+    private static final String TRANSFER_DIR = "vshizuku-transfer";
+    private static final String TRANSFER_SHELL_ROOT = "/sdcard/vshizuku-transfer";
 
     private static Object field(Object target, String name) {
         if (target == null) return null;
@@ -1237,5 +1241,159 @@ public final class PixelBlackboxContainer implements VirtualContainer {
         } catch (Exception ignored) {
         }
         return out;
+    }
+
+    // ---- Phase 2.3: external transfer paths, clipboard, package uid ----
+
+    /**
+     * Host-visible transfer directory: the host app's external files dir plus
+     * {@code /vshizuku-transfer}. The external files dir is the one location
+     * an adb host can reach without container-private storage permissions.
+     */
+    private static File externalTransferRoot() {
+        try {
+            Class<?> core = Class.forName("top.niunaijun.blackbox.BlackBoxCore");
+            Object context = core.getMethod("getContext").invoke(null);
+            if (context == null) return null;
+            // Resolve the method on the public Context type: runtime classes
+            // such as ContextImpl may not be public, which would make a
+            // reflective invoke on context.getClass() fail access checks.
+            Object dir = Class.forName("android.content.Context")
+                    .getMethod("getExternalFilesDir", String.class)
+                    .invoke(context, new Object[]{null});
+            if (!(dir instanceof File)) return null;
+            return new File((File) dir, TRANSFER_DIR);
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("external transfer root unavailable: " + t);
+            return null;
+        }
+    }
+
+    private static String stripShellTransferPrefix(String path, String prefix) {
+        if (path.equals(prefix)) return "";
+        if (path.startsWith(prefix + "/")) return path.substring(prefix.length() + 1);
+        return null;
+    }
+
+    @Override
+    public String resolveExternalPath(String requestingPackage, String path) {
+        if (path == null || path.isEmpty()) return null;
+        File root = externalTransferRoot();
+        if (root == null) return null;
+        try {
+            File canonicalRoot = root.getCanonicalFile();
+            String value = path;
+            File candidate = null;
+            if (value.startsWith("external:")) {
+                String rest = value.substring("external:".length());
+                if (rest.isEmpty()) return null;
+                if (rest.startsWith("/")) {
+                    value = rest;
+                } else {
+                    candidate = new File(canonicalRoot, rest);
+                }
+            }
+            if (candidate == null) {
+                String rest = stripShellTransferPrefix(value, TRANSFER_SHELL_ROOT);
+                if (rest == null) {
+                    rest = stripShellTransferPrefix(value,
+                            "/storage/emulated/0/vshizuku-transfer");
+                }
+                if (rest == null) {
+                    rest = stripShellTransferPrefix(value,
+                            "/mnt/sdcard/vshizuku-transfer");
+                }
+                if (rest == null) {
+                    rest = stripShellTransferPrefix(value,
+                            "/storage/self/primary/vshizuku-transfer");
+                }
+                if (rest != null) {
+                    candidate = rest.isEmpty()
+                            ? canonicalRoot : new File(canonicalRoot, rest);
+                } else if (value.startsWith("/")) {
+                    // Absolute real path (the actual transfer root prefix) or
+                    // an unrelated absolute path, rejected by containment.
+                    candidate = new File(value);
+                } else {
+                    candidate = new File(canonicalRoot, value);
+                }
+            }
+            File canonicalTarget = candidate.getCanonicalFile();
+            String rootPath = canonicalRoot.getPath();
+            String targetPath = canonicalTarget.getPath();
+            if (!(targetPath.equals(rootPath)
+                    || targetPath.startsWith(rootPath + File.separator))) {
+                return null;
+            }
+            return canonicalTarget.getAbsolutePath();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    @Override
+    public String displayExternalPath(String requestingPackage, String containerPath) {
+        if (containerPath == null || containerPath.isEmpty()) return containerPath;
+        File root = externalTransferRoot();
+        if (root == null) return containerPath;
+        try {
+            File canonicalRoot = root.getCanonicalFile();
+            File canonicalTarget = new File(containerPath).getCanonicalFile();
+            String rootPath = canonicalRoot.getPath();
+            String targetPath = canonicalTarget.getPath();
+            if (targetPath.equals(rootPath)) return TRANSFER_SHELL_ROOT;
+            String prefix = rootPath + File.separator;
+            if (targetPath.startsWith(prefix)) {
+                String relative = targetPath.substring(prefix.length())
+                        .replace(File.separatorChar, '/');
+                return TRANSFER_SHELL_ROOT + "/" + relative;
+            }
+        } catch (Throwable ignored) {
+        }
+        return containerPath;
+    }
+
+    @Override
+    public String getClipboardText(String requestingPackage) {
+        if (requestingPackage == null || requestingPackage.isEmpty()) return null;
+        Object result = staticCall(VIRTUAL_CLIPBOARD, "read",
+                new Class<?>[]{String.class, int.class},
+                requestingPackage, userId);
+        return result instanceof String ? (String) result : null;
+    }
+
+    @Override
+    public boolean setClipboardText(String requestingPackage, String text) {
+        if (requestingPackage == null || requestingPackage.isEmpty()) return false;
+        String value = text == null ? "" : text;
+        if (value.isEmpty()) {
+            staticCall(VIRTUAL_CLIPBOARD, "clear",
+                    new Class<?>[]{String.class, int.class},
+                    requestingPackage, userId);
+        } else {
+            staticCall(VIRTUAL_CLIPBOARD, "write",
+                    new Class<?>[]{String.class, int.class, String.class},
+                    requestingPackage, userId, value);
+        }
+        // VirtualClipboard.write/clear swallow I/O errors; verify the result
+        // through the same read path the getter uses.
+        Object read = staticCall(VIRTUAL_CLIPBOARD, "read",
+                new Class<?>[]{String.class, int.class},
+                requestingPackage, userId);
+        return read instanceof String && value.equals(read);
+    }
+
+    @Override
+    public int getPackageUid(String requestingPackage, String targetPackage) {
+        if (targetPackage == null || targetPackage.isEmpty()) return -1;
+        try {
+            Object pm = call("getBPackageManager", new Class<?>[0]);
+            if (pm == null) return -1;
+            Object uid = pm.getClass().getMethod("getAppId", String.class)
+                    .invoke(pm, targetPackage);
+            return uid instanceof Number ? ((Number) uid).intValue() : -1;
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 }

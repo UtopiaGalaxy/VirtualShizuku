@@ -25,7 +25,16 @@ capabilities.
   that expect Shizuku (`shell` uid Binder access) receive a policy-checked,
   audited implementation with `pm`/`am`/`settings`/`appops`/`dumpsys`/`cmd`
   commands, `transactRemote` routing, UserService support, and requestor
-  permission grants.
+  permission grants. `ShizukuBinderWrapper` calls are served for package
+  manager writes, ActivityManager force-stop/kill/suspend, Window display and
+  rotation, Input injection, Clipboard and AppOps writes, sharing state with
+  the shell commands.
+- **Interactive shell and file transfer**: `newProcess` returns an
+  asynchronous interactive process with streaming stdin/stdout/stderr, exit
+  codes, environment and working directory, `cd`, pipelines, redirections,
+  `&&`/`||`, and long-running tasks. Chunked Binder transactions plus shell
+  `push`/`pull`/`sync`/`external-root` move files between the host external
+  transfer root and the container in 256 KiB chunks.
 - **VirtualShizuku Manager**: view Shizuku-capable apps with their icons and
   authorize or revoke per-app access.
 - **Cross-app automation**: each virtual app process registers a debug agent;

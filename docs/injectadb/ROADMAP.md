@@ -20,6 +20,10 @@
   adb-style install sessions with base + split APKs, replace/downgrade
   checks, `-g` grants, and `uninstall -k`. Device/emulator verification of
   split resource/native loading and the app corpus remains.
+- Phase 2.4 implemented (4.1.0): interactive `newProcess` with streaming
+  stdin/stdout/stderr, environment/cwd, pipelines/redirections and exit
+  codes; chunked Binder push/pull/sync (256 KiB chunks) plus shell `push`,
+  `pull`, `sync` and `external-root` commands.
 
 ## Phase 3 — System-service proxies
 - `ShizukuBinderWrapper` targets in compatibility-matrix order:
@@ -28,8 +32,11 @@
 - Phase 3A: target-aware `transactRemote` routing plus read-only
   `IPackageManager` (`getPackageInfo`, `getApplicationInfo`,
   `getInstalledPackages`, `getInstalledApplications`,
-  `getPackagesForUid`) through an exact, hook-verified Bcore proxy;
-  AMS/Window/AppOps/Clipboard and freeze/install mutations are next.
+  `getPackagesForUid`) through an exact, hook-verified Bcore proxy.
+- Phase 2.3 implemented (4.1.0): direct `transactRemote` handlers for PMS
+  writes, AMS force-stop/kill/suspend, Window display/rotation, Input
+  injection, Clipboard and AppOps writes share the Virtual Shell services;
+  unimplemented codes fail with explicit Binder exceptions.
 
 ## Phase 4 — UserService simulation
 - `bindUserService()` starts the service in a virtual/host-service process

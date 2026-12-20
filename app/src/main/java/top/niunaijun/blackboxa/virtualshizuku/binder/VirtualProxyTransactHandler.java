@@ -1,5 +1,7 @@
 package top.niunaijun.blackboxa.virtualshizuku.binder;
 
+import android.content.ClipData;
+import android.content.ClipDescription;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
@@ -7,41 +9,61 @@ import android.os.RemoteException;
 
 import dev.injectadb.api.Capability;
 import dev.injectadb.api.VirtualDiagnostics;
+import dev.injectadb.virtualshizuku.VirtualShell;
 import dev.injectadb.virtualshizuku.android.binder.AidlParcelCodec;
 import dev.injectadb.virtualshizuku.android.binder.AidlTransactionTable;
 import dev.injectadb.virtualshizuku.router.RemoteTransactRouter;
-import dev.injectadb.virtualshizuku.service.VirtualPackageService;
+import dev.injectadb.virtualshizuku.router.RemoteTransactRouter.Descriptors;
+import dev.injectadb.virtualshizuku.service.VirtualBinderOperations;
+import dev.injectadb.virtualshizuku.service.VirtualSystemServices;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * TransactRemote handler that reuses PixelBox's existing virtual system-service
- * proxies. It only calls a proxy method when:
- * - the target is the exact known Bcore proxy class for the descriptor;
- * - the AIDL transaction code resolves to an explicitly allowlisted method;
- * - Bcore actually has an enabled hook for that method.
+ * TransactRemote handler that serves privileged Binder methods from the
+ * virtual container state.
  *
- * A raw binder, a custom binder subclass, an unknown code, or an unhooked
- * method is never forwarded to the real system service.
+ * <p>Two paths exist:</p>
+ * <ul>
+ *   <li><b>Direct</b> methods are handled by {@link VirtualBinderOperations}
+ *   for any target IBinder whose interface descriptor matches a registered
+ *   descriptor. The target binder is never invoked or forwarded to.</li>
+ *   <li><b>Proxy read</b> methods keep the original PixelBox behavior: the
+ *   target must be the exact Bcore system-service proxy class, the method
+ *   must be allowlisted, and Bcore must have an enabled hook for it. The
+ *   method is invoked on the proxy interface returned by
+ *   {@code queryLocalInterface}, never on the base binder.</li>
+ * </ul>
+ *
+ * <p>Any unknown descriptor, unresolved code, unsupported signature or
+ * unhooked proxy method returns false so the service emits an explicit
+ * Binder failure instead of touching the real system service.</p>
  */
 public final class VirtualProxyTransactHandler implements RemoteTransactRouter.Handler {
     private static final String PACKAGE_MANAGER_CLASS =
             "top.niunaijun.blackbox.fake.service.IPackageManagerProxy";
     private static final String APP_OPS_CLASS =
             "top.niunaijun.blackbox.fake.service.IAppOpsManagerProxy";
-    // PackageManager.COMPONENT_ENABLED_STATE_* values.
-    private static final int STATE_DEFAULT = 0;
-    private static final int STATE_ENABLED = 1;
-    private static final int STATE_DISABLED = 2;
-    private static final int STATE_DISABLED_USER = 3;
-    private static final int STATE_DISABLED_UNTIL_USED = 4;
     private static final String METHOD_HOOK_CLASS =
             "top.niunaijun.blackbox.fake.hook.MethodHook";
+    private static final String CLIPBOARD_LABEL = "VirtualShizuku clipboard";
+
+    private static final Set<String> DIRECT_DESCRIPTORS =
+            Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
+                    Descriptors.PACKAGE_MANAGER,
+                    Descriptors.ACTIVITY_MANAGER,
+                    Descriptors.WINDOW_MANAGER,
+                    Descriptors.INPUT_MANAGER,
+                    Descriptors.CLIPBOARD,
+                    Descriptors.APP_OPS)));
 
     private static final class Config {
         final String proxyClass;
@@ -53,7 +75,8 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
         }
     }
 
-    private static final Map<String, Config> CONFIGS;
+    /** Only existing Bcore-proxied read paths keep the exact-class requirement. */
+    private static final Map<String, Config> PROXY_CONFIGS;
 
     static {
         Map<String, Config> configs = new LinkedHashMap<>();
@@ -64,49 +87,70 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
                 "getPackagesForUid"}) {
             packageMethods.put(method, Capability.PACKAGE_VISIBILITY);
         }
-        // Freeze write path is served directly by VirtualPackageService
-        // (see handleFreeze), not by a Bcore hook: the only Bcore hook for
-        // setApplicationEnabledSetting is a Xiaomi bypass that is disabled
-        // elsewhere, and widening hasEnabledHook would forward to the real
-        // package manager with host identity.
-        packageMethods.put("setApplicationEnabledSetting", Capability.PACKAGE_FREEZE);
-        packageMethods.put("getApplicationEnabledSetting", Capability.PACKAGE_VISIBILITY);
-        configs.put(RemoteTransactRouter.Descriptors.PACKAGE_MANAGER,
+        configs.put(Descriptors.PACKAGE_MANAGER,
                 new Config(PACKAGE_MANAGER_CLASS, packageMethods));
-        // AppOps: read-only checks only. noteOperation has side effects and
-        // setMode has no Bcore hook; both stay denied until they get a
-        // direct VirtualAppOpsService path with its own audit.
+        // AppOps read checks stay on the Bcore proxy path. noteOperation and
+        // the write methods are served directly by VirtualBinderOperations.
         Map<String, Capability> appOpsMethods = new LinkedHashMap<>();
         for (String method : new String[]{
                 "checkPackage", "checkOperation", "checkOpNoThrow"}) {
             appOpsMethods.put(method, Capability.APP_OPS_READ);
         }
-        configs.put(RemoteTransactRouter.Descriptors.APP_OPS,
+        configs.put(Descriptors.APP_OPS,
                 new Config(APP_OPS_CLASS, appOpsMethods));
-        CONFIGS = Collections.unmodifiableMap(configs);
+        PROXY_CONFIGS = Collections.unmodifiableMap(configs);
     }
 
-    private final VirtualPackageService packages;
+    private final VirtualBinderOperations operations;
 
-    public VirtualProxyTransactHandler(VirtualPackageService packages) {
-        this.packages = packages;
+    public VirtualProxyTransactHandler(VirtualShell shell) {
+        VirtualSystemServices services = shell != null ? shell.services() : null;
+        VirtualShell.DeviceSink device = shell != null ? shell.deviceSink() : null;
+        this.operations = new VirtualBinderOperations(services, device, opNameResolver());
+    }
+
+    /** Shared operations layer (exposed for diagnostics/tests). */
+    public VirtualBinderOperations operations() {
+        return operations;
+    }
+
+    private static VirtualBinderOperations.OpNameResolver opNameResolver() {
+        try {
+            final Method opToPublicName = Class.forName("android.app.AppOpsManager")
+                    .getMethod("opToPublicName", int.class);
+            return code -> {
+                try {
+                    Object name = opToPublicName.invoke(null, code);
+                    return name instanceof String ? (String) name : null;
+                } catch (Throwable t) {
+                    return null;
+                }
+            };
+        } catch (Throwable t) {
+            VirtualDiagnostics.log("binder op name resolver unavailable: " + t);
+            return code -> null;
+        }
     }
 
     @Override
     public boolean transact(String requestingPackage, int code,
                             Object data, Object reply, int flags) throws Exception {
-        // Legacy descriptor-only route cannot identify the container proxy.
+        // Legacy descriptor-only route cannot identify the target binder.
         return false;
     }
 
     @Override
     public Capability capability(String requestingPackage, Object target,
                                  int code, Object data) {
-        Config config = configFor(target);
-        if (config == null) return null;
-        AidlTransactionTable.Entry entry = resolve(config, target, code);
-        if (entry == null) return null;
-        return config.methods.get(entry.methodName);
+        if (!(target instanceof IBinder)) return null;
+        String descriptor = descriptorOf((IBinder) target);
+        if (descriptor == null || !DIRECT_DESCRIPTORS.contains(descriptor)) return null;
+        AidlTransactionTable.Entry entry = AidlTransactionTable.resolve(descriptor, code);
+        if (entry == null || entry.methodName == null) return null;
+        Capability direct = operations.capabilityFor(descriptor, entry.methodName);
+        if (direct != null) return direct;
+        Config config = PROXY_CONFIGS.get(descriptor);
+        return config != null ? config.methods.get(entry.methodName) : null;
     }
 
     @Override
@@ -117,34 +161,97 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
             return false;
         }
         IBinder binder = (IBinder) target;
-        String descriptor;
-        try {
-            descriptor = binder.getInterfaceDescriptor();
-        } catch (RemoteException | RuntimeException e) {
+        String descriptor = descriptorOf(binder);
+        if (descriptor == null || !DIRECT_DESCRIPTORS.contains(descriptor)) return false;
+        AidlTransactionTable.Entry entry = AidlTransactionTable.resolve(descriptor, code);
+        if (entry == null || entry.methodName == null) {
+            log("reject unresolved descriptor=" + descriptor + " code=" + code);
             return false;
         }
-        Config config = descriptor != null ? CONFIGS.get(descriptor) : null;
-        if (config == null) return false;
+        String methodName = entry.methodName;
+        if (operations.capabilityFor(descriptor, methodName) != null) {
+            return handleDirect(requestingPackage, descriptor, code, entry, data, reply);
+        }
+        Config config = PROXY_CONFIGS.get(descriptor);
+        if (config == null || !config.methods.containsKey(methodName)) {
+            log("reject method=" + methodName + " code=" + code + " descriptor=" + descriptor);
+            return false;
+        }
+        return handleProxy(requestingPackage, descriptor, code, entry, config,
+                binder, data, reply, flags);
+    }
+
+    private boolean handleDirect(String requestingPackage, String descriptor, int code,
+                                 AidlTransactionTable.Entry entry, Object data,
+                                 Object reply) {
+        Method method = entry.method;
+        if (!AidlParcelCodec.supports(method)) {
+            log("reject unsupported direct signature method=" + entry.methodName);
+            return false;
+        }
+        Parcel input = (Parcel) data;
+        Parcel output = Parcel.obtain();
+        try {
+            input.enforceInterface(descriptor);
+            Object[] args = AidlParcelCodec.readArguments(input, method,
+                    VirtualProxyTransactHandler.class.getClassLoader());
+            VirtualBinderOperations.Result result = operations.handle(
+                    requestingPackage, descriptor, entry.methodName, args);
+            if (!result.handled) {
+                log("reject unhandled method=" + entry.methodName);
+                return false;
+            }
+            if (result.error != null) {
+                AidlParcelCodec.writeException(output, result.error);
+                append(reply, output);
+                log("method threw method=" + entry.methodName + " code=" + code
+                        + " error=" + result.error.getClass().getName());
+                return true;
+            }
+            Object value = adaptResult(descriptor, entry.methodName, result.value);
+            AidlParcelCodec.writeReply(output, method, value);
+            append(reply, output);
+            log("handled descriptor=" + descriptor + " method=" + entry.methodName
+                    + " code=" + code);
+            return true;
+        } catch (Throwable e) {
+            log("direct failed method=" + entry.methodName
+                    + " error=" + e.getClass().getName());
+            return false;
+        } finally {
+            output.recycle();
+        }
+    }
+
+    /**
+     * Pure operations return clipboard text; the Android handler wraps it into
+     * the Parcelable types AIDL clients expect.
+     */
+    private static Object adaptResult(String descriptor, String methodName, Object value) {
+        if (Descriptors.CLIPBOARD.equals(descriptor)) {
+            String text = value instanceof String ? (String) value : null;
+            if ("getPrimaryClip".equals(methodName)) {
+                return text == null || text.isEmpty()
+                        ? null : ClipData.newPlainText(CLIPBOARD_LABEL, text);
+            }
+            if ("getPrimaryClipDescription".equals(methodName)) {
+                return text == null || text.isEmpty() ? null
+                        : new ClipDescription(CLIPBOARD_LABEL,
+                                new String[]{"text/plain"});
+            }
+        }
+        return value;
+    }
+
+    private boolean handleProxy(String requestingPackage, String descriptor, int code,
+                                AidlTransactionTable.Entry entry, Config config,
+                                IBinder binder, Object data, Object reply, int flags) {
         if (!config.proxyClass.equals(binder.getClass().getName())) {
             log("reject target class=" + binder.getClass().getName()
                     + " descriptor=" + descriptor);
             return false;
         }
-        AidlTransactionTable.Entry entry = resolve(config, target, code);
-        if (entry == null) {
-            log("reject unresolved descriptor=" + descriptor + " code=" + code);
-            return false;
-        }
-        if (!config.methods.containsKey(entry.methodName)) {
-            log("reject method=" + entry.methodName + " code=" + code);
-            return false;
-        }
         Method method = entry.method;
-        if (RemoteTransactRouter.Descriptors.PACKAGE_MANAGER.equals(descriptor)
-                && ("setApplicationEnabledSetting".equals(entry.methodName)
-                || "getApplicationEnabledSetting".equals(entry.methodName))) {
-            return handleFreeze(requestingPackage, descriptor, entry, data, reply);
-        }
         if (!AidlParcelCodec.supports(method)) {
             log("reject unsupported signature method=" + entry.methodName);
             return false;
@@ -190,7 +297,7 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
                     + " code=" + code);
             return true;
         } catch (Throwable e) {
-            log("codec failed method=" + entry.methodName
+            log("proxy codec failed method=" + entry.methodName
                     + " error=" + e.getClass().getName());
             return false;
         } finally {
@@ -198,113 +305,10 @@ public final class VirtualProxyTransactHandler implements RemoteTransactRouter.H
         }
     }
 
-    /**
-     * Direct VirtualPackageService freeze path. Rejects system packages and
-     * unknown packages instead of faking success; state is the virtual
-     * container state, shared with the pm command path.
-     */
-    private boolean handleFreeze(String requestingPackage, String descriptor,
-                                 AidlTransactionTable.Entry entry,
-                                 Object data, Object reply) {
-        if (packages == null) return false;
-        Parcel input = (Parcel) data;
-        Parcel output = Parcel.obtain();
+    private static String descriptorOf(IBinder binder) {
         try {
-            input.enforceInterface(descriptor);
-            Object[] args = AidlParcelCodec.readArguments(input, entry.method,
-                    VirtualProxyTransactHandler.class.getClassLoader());
-            String target = args.length > 0 && args[0] instanceof String
-                    ? (String) args[0] : null;
-            if (target == null || target.isEmpty()) return false;
-            VirtualPackageService.Entry pkg = packages.entry(requestingPackage, target);
-            if (pkg == null && !packages.isInstalled(requestingPackage, target)) {
-                AidlParcelCodec.writeException(output,
-                        new IllegalArgumentException("Unknown package: " + target));
-                append(reply, output);
-                return true;
-            }
-            boolean system = pkg != null ? pkg.system
-                    : VirtualPackageService.ANDROID_PACKAGE.equals(target);
-            if ("getApplicationEnabledSetting".equals(entry.methodName)) {
-                int state = packages.isEnabled(requestingPackage, target)
-                        ? STATE_ENABLED : STATE_DISABLED_USER;
-                AidlParcelCodec.writeReply(output, entry.method, state);
-                append(reply, output);
-                log("handled freeze-get target=" + target + " state=" + state);
-                return true;
-            }
-            if (system) {
-                AidlParcelCodec.writeException(output, new SecurityException(
-                        "Cannot freeze system package: " + target));
-                append(reply, output);
-                log("reject freeze system target=" + target);
-                return true;
-            }
-            int newState = args.length > 1 && args[1] instanceof Integer
-                    ? (Integer) args[1] : STATE_DEFAULT;
-            boolean enabled;
-            switch (newState) {
-                case STATE_DEFAULT:
-                case STATE_ENABLED:
-                    enabled = true;
-                    break;
-                case STATE_DISABLED:
-                case STATE_DISABLED_USER:
-                case STATE_DISABLED_UNTIL_USED:
-                    enabled = false;
-                    break;
-                default:
-                    AidlParcelCodec.writeException(output,
-                            new IllegalArgumentException("Bad enabled state: " + newState));
-                    append(reply, output);
-                    return true;
-            }
-            if (!packages.setEnabled(requestingPackage, target, enabled)) {
-                AidlParcelCodec.writeException(output, new SecurityException(
-                        "Freeze rejected for: " + target));
-                append(reply, output);
-                log("reject freeze target=" + target + " enabled=" + enabled);
-                return true;
-            }
-            AidlParcelCodec.writeReply(output, entry.method, null);
-            append(reply, output);
-            log("handled freeze target=" + target + " enabled=" + enabled);
-            return true;
-        } catch (Throwable e) {
-            log("freeze failed method=" + entry.methodName
-                    + " error=" + e.getClass().getName());
-            return false;
-        } finally {
-            output.recycle();
-        }
-    }
-
-    private static Config configFor(Object target) {
-        if (!(target instanceof IBinder)) return null;
-        IBinder binder = (IBinder) target;
-        try {
-            String descriptor = binder.getInterfaceDescriptor();
-            Config config = descriptor != null ? CONFIGS.get(descriptor) : null;
-            if (config == null || !config.proxyClass.equals(binder.getClass().getName())) {
-                return null;
-            }
-            return config;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static AidlTransactionTable.Entry resolve(Config config, Object target, int code) {
-        if (!(target instanceof IBinder)) return null;
-        IBinder binder = (IBinder) target;
-        try {
-            String descriptor = binder.getInterfaceDescriptor();
-            if (descriptor == null || !CONFIGS.containsKey(descriptor)) return null;
-            AidlTransactionTable.Entry entry =
-                    AidlTransactionTable.resolve(descriptor, code);
-            if (entry == null || !config.methods.containsKey(entry.methodName)) return null;
-            return entry;
-        } catch (Throwable t) {
+            return binder.getInterfaceDescriptor();
+        } catch (RemoteException | RuntimeException e) {
             return null;
         }
     }

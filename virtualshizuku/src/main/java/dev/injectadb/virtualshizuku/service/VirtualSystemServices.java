@@ -17,6 +17,7 @@ public final class VirtualSystemServices {
     public final VirtualPowerService power;
     public final VirtualDeviceService device;
     public final VirtualFileService files;
+    public final VirtualClipboardService clipboard;
 
     public VirtualSystemServices(VirtualContainer container, VirtualDeviceState state) {
         this.packages = new VirtualPackageService(container, state);
@@ -27,5 +28,6 @@ public final class VirtualSystemServices {
         this.power = new VirtualPowerService(state);
         this.device = new VirtualDeviceService(state);
         this.files = new VirtualFileService(container);
+        this.clipboard = new VirtualClipboardService(container);
     }
 }

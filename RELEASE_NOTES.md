@@ -1,5 +1,70 @@
 # Release Notes - NewBlackbox
 
+## Version: 4.1.0 — Binder Proxy Coverage and Interactive Shell (2026-12-20)
+
+### Phase 2.3: Binder proxy coverage (`transactRemote`)
+
+- `RemoteTransactRouter` now routes `IPackageManager` writes
+  (`setApplicationEnabledSetting`, `setApplicationHiddenSettingAsUser`,
+  `setPackagesSuspendedAsUser`, `setPackageStoppedState`,
+  `grantRuntimePermission`, `revokeRuntimePermission`),
+  `IActivityManager` (`forceStopPackage`, `killBackgroundProcesses`,
+  `killApplication`, `killApplicationProcess`, `killUid`,
+  `killAllBackgroundProcesses`), `IWindowManager` (display size/density and
+  rotation locks), `IInputManager` (`injectInputEvent`, `tryPointerSpeed`),
+  `IClipboard` (`setPrimaryClip`, `getPrimaryClip`, queries and clear) and
+  `IAppOpsService` writes (`setMode`, `setUidMode`, `resetAllModes`,
+  `resetPackageOpsNoHistory`) directly onto the shared
+  `VirtualPackageService`, `VirtualActivityService` and
+  `VirtualSystemServices` instances used by the Virtual Shell, so shell and
+  Binder paths observe the same state.
+- Unsupported descriptors, transaction codes and method signatures fail with
+  an explicit Binder exception. Nothing is forwarded to the real host system
+  service and no operation reports success without mutating virtual state.
+- Added a shell `clipboard get|set|clear` command and `wm rotation` query
+  sharing the same clipboard/display state as the Binder proxies.
+- `AidlParcelCodec` now matches AIDL's typed-object wire format (presence
+  int + `Parcelable.writeToParcel`, no class name), so real
+  `ShizukuBinderWrapper` AIDL clients interoperate with Parcelable arguments
+  and results.
+- Bcore's invocation proxies extend `android.os.Binder`, so Bcore system
+  service proxies returned from `ServiceManager.getService` can be wrapped by
+  `ShizukuBinderWrapper` and marshalled through `transactRemote` instead of
+  being serialized as a null binder.
+
+### Phase 2.4: Shell completeness (`newProcess`, environment, file transfer)
+
+- `newProcess` now returns an asynchronous interactive `IRemoteProcess`:
+  `getOutputStream()` streams stdin, `getInputStream()`/`getErrorStream()`
+  deliver continuous stdout/stderr over pipes, and `waitFor`, `exitValue`,
+  `alive`, `waitForTimeout` and `destroy` behave like a real process.
+  Long-running commands start immediately and never block the `newProcess`
+  Binder call.
+- Added a pure-Java virtual shell interpreter used by `newProcess` and
+  `VirtualShell.execute`: quoting/escapes, `$VAR`/`${VAR}`/`$?` expansion,
+  environment assignments and `export`/`unset`/`env`, `cd`/`pwd`, `;`, `&&`,
+  `||`, pipelines, and `<`/`>`/`>>`/`2>`/`2>>`/`2>&1`/`&>` redirections.
+  Interactive `sh` preserves cwd/environment and exit status across lines;
+  `sh -c` supports streaming stdin and correct exit codes.
+- Added chunked file transfer (`MAX_TRANSFER_CHUNK` 256 KiB, well below the
+  Binder transaction limit): Binder transactions
+  `push-start/write/finish/abort`, `pull-start/read/finish`, `sync-list` and
+  `file-root`, plus shell commands `push`, `pull`, `sync`, `external-root`
+  for moving files between the external transfer root and the container.
+  Oversized chunks, missing files and out-of-root paths fail explicitly.
+
+### Acceptance program
+
+- Added `/root/workspace/phase3-probe` (`Phase3Probe-v1.0-debug.apk`), a
+  standalone in-container probe that drives the real Shizuku wire protocol
+  to verify Binder-vs-shell state consistency for Phase 2.3 and interactive
+  `newProcess`, pipes/redirection, long tasks and large-file push/pull/sync
+  for Phase 2.4.
+
+### Version
+
+- `versionCode` 410, `versionName` 4.1.0.
+
 ## Version: App Manager Launch + Loading Cleanup (2026-12-12)
 
 ### Fixes
