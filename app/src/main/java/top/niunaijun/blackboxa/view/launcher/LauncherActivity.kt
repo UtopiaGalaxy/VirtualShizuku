@@ -35,6 +35,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -71,6 +72,7 @@ class LauncherActivity : AppCompatActivity() {
         private const val AUTO_HOME_APPS = 7
         private const val DOCK_MAX_ITEMS = 4
         private const val RELOAD_THROTTLE_MS = 800L
+        private const val AUTO_MENU_DELAY_MS = 2500L
     }
 
     private lateinit var homeContainer: LinearLayout
@@ -102,9 +104,29 @@ class LauncherActivity : AppCompatActivity() {
 
     private var dragStartApp: LauncherApp? = null
     private var dragMoved = false
+    private var dragAutoMenuShown = false
+    private var dragLiftView: View? = null
 
     private val materialEase = PathInterpolator(0.4f, 0f, 0.2f, 1f)
     private val materialEaseOut = PathInterpolator(0f, 0f, 0.2f, 1f)
+    private val drawerRiseEase = PathInterpolator(0.16f, 1f, 0.3f, 1f)
+
+    private val autoMenuHandler = Handler(Looper.getMainLooper())
+
+    private val autoMenuRunnable: Runnable = Runnable {
+        val app = dragStartApp ?: return@Runnable
+        if (dragMoved || dragAutoMenuShown) return@Runnable
+        dragAutoMenuShown = true
+        dragLiftView?.animate()
+                ?.scaleX(1f)
+                ?.scaleY(1f)
+                ?.alpha(1f)
+                ?.translationZ(0f)
+                ?.setDuration(180L)
+                ?.setInterpolator(materialEaseOut)
+                ?.start()
+        showAppMenu(app)
+    }
 
     private val clockHandler = Handler(Looper.getMainLooper())
 
@@ -201,6 +223,7 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onStop() {
         clockHandler.removeCallbacks(clockTicker)
+        autoMenuHandler.removeCallbacks(autoMenuRunnable)
         super.onStop()
     }
 
@@ -321,7 +344,13 @@ class LauncherActivity : AppCompatActivity() {
         homeAdapter = HomeAdapter()
         homeGrid.layoutManager = GridLayoutManager(this, GRID_COLUMNS)
         homeGrid.adapter = homeAdapter
-        homeGrid.itemAnimator = null
+        homeGrid.itemAnimator = DefaultItemAnimator().apply {
+            moveDuration = 240L
+            addDuration = 220L
+            removeDuration = 180L
+            changeDuration = 220L
+            supportsChangeAnimations = false
+        }
         homeTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
                 ItemTouchHelper.UP or ItemTouchHelper.DOWN or
                         ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0) {
@@ -336,6 +365,7 @@ class LauncherActivity : AppCompatActivity() {
                     return false
                 }
                 dragMoved = true
+                autoMenuHandler.removeCallbacks(autoMenuRunnable)
                 java.util.Collections.swap(pinnedApps, from, to)
                 homeAdapter.notifyItemMoved(from, to)
                 return true
@@ -353,6 +383,10 @@ class LauncherActivity : AppCompatActivity() {
                 val app = holder.app() ?: return
                 dragStartApp = app
                 dragMoved = false
+                dragAutoMenuShown = false
+                autoMenuHandler.removeCallbacks(autoMenuRunnable)
+                autoMenuHandler.postDelayed(autoMenuRunnable, AUTO_MENU_DELAY_MS)
+                dragLiftView = holder.root
                 holder.root.animate().cancel()
                 holder.root.animate()
                         .scaleX(1.08f)
@@ -369,6 +403,8 @@ class LauncherActivity : AppCompatActivity() {
             override fun clearView(recyclerView: RecyclerView,
                                    viewHolder: RecyclerView.ViewHolder) {
                 super.clearView(recyclerView, viewHolder)
+                autoMenuHandler.removeCallbacks(autoMenuRunnable)
+                dragLiftView = null
                 (viewHolder as? HomeAdapter.Holder)?.let { holder ->
                     holder.root.animate()
                             .scaleX(1f)
@@ -382,9 +418,11 @@ class LauncherActivity : AppCompatActivity() {
                 persistHomeOrder()
                 val pendingMenu = dragStartApp
                 val moved = dragMoved
+                val autoShown = dragAutoMenuShown
                 dragStartApp = null
                 dragMoved = false
-                if (pendingMenu != null && !moved) {
+                dragAutoMenuShown = false
+                if (pendingMenu != null && !moved && !autoShown) {
                     homeGrid.post { showAppMenu(pendingMenu) }
                 }
             }
@@ -528,11 +566,11 @@ class LauncherActivity : AppCompatActivity() {
             holder.icon.setImageBitmap(AppIconLoader.loadSync(
                     this@LauncherActivity, app, dp(56)))
             LauncherUserBadge.bind(holder.badge, app.userId, showUserBadges)
-            holder.root.alpha = if (playEntrance) 0f else 1f
-            holder.root.translationY = if (playEntrance) dp(14).toFloat() else 0f
-            holder.root.scaleX = if (playEntrance) 0.86f else 1f
-            holder.root.scaleY = if (playEntrance) 0.86f else 1f
             if (playEntrance) {
+                holder.root.alpha = 0f
+                holder.root.translationY = dp(14).toFloat()
+                holder.root.scaleX = 0.86f
+                holder.root.scaleY = 0.86f
                 holder.root.animate()
                         .alpha(1f)
                         .translationY(0f)
@@ -543,6 +581,12 @@ class LauncherActivity : AppCompatActivity() {
                         .setInterpolator(materialEaseOut)
                         .withLayer()
                         .start()
+            } else if (holder.root !== dragLiftView) {
+                holder.root.animate().cancel()
+                holder.root.alpha = 1f
+                holder.root.translationY = 0f
+                holder.root.scaleX = 1f
+                holder.root.scaleY = 1f
             }
             holder.root.setOnClickListener {
                 launchApp(holder.app() ?: app)
@@ -606,28 +650,34 @@ class LauncherActivity : AppCompatActivity() {
         }
         drawerOpen = true
         drawerContainer.animate().cancel()
+        drawerContent.animate().cancel()
         drawerContainer.visibility = View.VISIBLE
         drawerContainer.alpha = 0f
-        drawerContainer.translationY = dp(24).toFloat()
-        drawerContainer.scaleX = 0.98f
-        drawerContainer.scaleY = 0.98f
+        drawerContainer.translationY = dp(96).toFloat()
+        drawerContent.alpha = 0f
+        drawerContent.translationY = dp(20).toFloat()
         ViewCompat.requestApplyInsets(drawerContainer)
         drawerContainer.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(260L)
-                .setInterpolator(materialEaseOut)
+                .setDuration(480L)
+                .setInterpolator(drawerRiseEase)
                 .withLayer()
+                .start()
+        drawerContent.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(70L)
+                .setDuration(360L)
+                .setInterpolator(materialEaseOut)
                 .start()
         homeContainer.animate().cancel()
         homeContainer.animate()
-                .scaleX(0.94f)
-                .scaleY(0.94f)
-                .alpha(0.28f)
-                .translationY(-dp(6).toFloat())
-                .setDuration(280L)
+                .scaleX(0.93f)
+                .scaleY(0.93f)
+                .alpha(0.24f)
+                .translationY(-dp(10).toFloat())
+                .setDuration(420L)
                 .setInterpolator(materialEaseOut)
                 .withLayer()
                 .start()
@@ -642,12 +692,11 @@ class LauncherActivity : AppCompatActivity() {
         hideKeyboard()
         drawerSearch.setText("")
         drawerContainer.animate().cancel()
+        drawerContent.animate().cancel()
         drawerContainer.animate()
                 .alpha(0f)
-                .translationY(dp(20).toFloat())
-                .scaleX(0.98f)
-                .scaleY(0.98f)
-                .setDuration(180L)
+                .translationY(dp(72).toFloat())
+                .setDuration(280L)
                 .setInterpolator(materialEase)
                 .withEndAction {
                     // Ignore the end action if the drawer was reopened meanwhile.
@@ -655,10 +704,14 @@ class LauncherActivity : AppCompatActivity() {
                         drawerContainer.visibility = View.GONE
                         drawerContainer.alpha = 1f
                         drawerContainer.translationY = 0f
-                        drawerContainer.scaleX = 1f
-                        drawerContainer.scaleY = 1f
                     }
                 }
+                .start()
+        drawerContent.animate()
+                .alpha(0f)
+                .translationY(dp(12).toFloat())
+                .setDuration(180L)
+                .setInterpolator(materialEase)
                 .start()
         homeContainer.animate().cancel()
         homeContainer.animate()
@@ -666,7 +719,7 @@ class LauncherActivity : AppCompatActivity() {
                 .scaleY(1f)
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(240L)
+                .setDuration(320L)
                 .setInterpolator(materialEaseOut)
                 .start()
     }
@@ -679,9 +732,10 @@ class LauncherActivity : AppCompatActivity() {
         drawerContainer.animate().cancel()
         drawerContainer.alpha = 1f
         drawerContainer.translationY = 0f
-        drawerContainer.scaleX = 1f
-        drawerContainer.scaleY = 1f
         drawerContainer.visibility = View.GONE
+        drawerContent.animate().cancel()
+        drawerContent.alpha = 1f
+        drawerContent.translationY = 0f
         homeContainer.animate().cancel()
         homeContainer.scaleX = 1f
         homeContainer.scaleY = 1f
