@@ -143,6 +143,26 @@ public class IOCore {
             rule.put(String.format("/data/data/%s/lib", packageName), packageInfo.nativeLibraryDir);
             rule.put(String.format("/data/user/%d/%s/lib", systemUserId, packageName), packageInfo.nativeLibraryDir);
 
+            // Native code can derive an APK path from the package name (for
+            // example AppOps' signature check). Keep the package-local APK
+            // spelling pointed at the real virtual base.apk; these more
+            // specific rules must precede the generic data-directory rules
+            // because native IO rules are matched in insertion order.
+            String baseApkPath = BEnvironment.getBaseApkDir(packageName).getAbsolutePath();
+            rule.put(String.format("/data/data/%s/base.apk", packageName), baseApkPath);
+            rule.put(String.format("/data/user/%d/%s/base.apk", systemUserId, packageName), baseApkPath);
+            rule.put(String.format("/data/app/%s/base.apk", packageName), baseApkPath);
+            // Some native integrity checks scan /proc/self/maps and pick the
+            // first base.apk mapping, which in a virtual process belongs to
+            // the host app. A virtual app must only ever verify its own APK.
+            try {
+                String hostApkPath = BlackBoxCore.getContext().getApplicationInfo().sourceDir;
+                if (!TextUtils.isEmpty(hostApkPath) && !hostApkPath.equals(baseApkPath)) {
+                    rule.put(hostApkPath, baseApkPath);
+                }
+            } catch (Throwable ignored) {
+            }
+
             rule.put(String.format("/data/data/%s", packageName), packageInfo.dataDir);
             rule.put(String.format("/data/user/%d/%s", systemUserId, packageName), packageInfo.dataDir);
 

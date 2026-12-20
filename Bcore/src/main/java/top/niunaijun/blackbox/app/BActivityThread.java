@@ -66,6 +66,7 @@ import top.niunaijun.blackbox.core.CrashHandler;
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.core.IOCore;
 import top.niunaijun.blackbox.core.NativeCore;
+import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.env.VirtualRuntime;
 import top.niunaijun.blackbox.core.system.pm.PackageManagerCompat;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
@@ -81,6 +82,7 @@ import top.niunaijun.blackbox.utils.Reflector;
 import top.niunaijun.blackbox.utils.SafeContextWrapper;
 import top.niunaijun.blackbox.utils.GlobalContextWrapper;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.FileUtils;
 import top.niunaijun.blackbox.utils.compat.ActivityManagerCompat;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 import top.niunaijun.blackbox.utils.compat.ContextCompat;
@@ -366,6 +368,7 @@ public class BActivityThread extends IBActivityThread.Stub {
 
         PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, BActivityThread.getUserId());
         ApplicationInfo applicationInfo = packageInfo.applicationInfo;
+        ensureBaseApk(applicationInfo, packageName);
         if (packageInfo.providers == null) {
             packageInfo.providers = new ProviderInfo[]{};
         }
@@ -378,6 +381,10 @@ public class BActivityThread extends IBActivityThread.Stub {
         BRLoadedApk.get(loadedApk)._set_mSecurityViolation(false);
         
         BRLoadedApk.get(loadedApk)._set_mApplicationInfo(applicationInfo);
+        Slog.i(TAG, "App environment: package=" + packageName
+                + " sourceDir=" + applicationInfo.sourceDir
+                + " nativeLibraryDir=" + applicationInfo.nativeLibraryDir
+                + " classLoader=" + BRLoadedApk.get(loadedApk).getClassLoader());
 
         int targetSdkVersion = applicationInfo.targetSdkVersion;
         if (targetSdkVersion < Build.VERSION_CODES.GINGERBREAD) {
@@ -518,6 +525,35 @@ public class BActivityThread extends IBActivityThread.Stub {
             field.set(bound, processName);
         } catch (Throwable t) {
             Slog.w(TAG, "Unable to set ActivityThread processName", t);
+        }
+    }
+
+    /**
+     * Native libraries in some apps open their APK path with libc openat and
+     * verify the APK signature themselves. System-cloned apps have no virtual
+     * base.apk because their class loader reads the host APK, while the
+     * native library still lives under the virtual app directory and derives
+     * the APK path from its own location. Materialize the original, unmodified
+     * APK there once so that check can succeed.
+     */
+    private void ensureBaseApk(ApplicationInfo applicationInfo, String packageName) {
+        try {
+            File virtualApk = BEnvironment.getBaseApkDir(packageName);
+            if (virtualApk.exists() && virtualApk.length() > 0) {
+                Slog.i(TAG, "Base APK for " + packageName + ": " + virtualApk);
+                return;
+            }
+            File source = new File(applicationInfo.sourceDir);
+            if (!source.exists() || !source.isFile()) {
+                Slog.w(TAG, "No base APK for " + packageName + " source=" + applicationInfo.sourceDir);
+                return;
+            }
+            FileUtils.copyFile(source, virtualApk);
+            virtualApk.setReadOnly();
+            Slog.i(TAG, "Copied base APK for " + packageName + " to " + virtualApk
+                    + " from " + applicationInfo.sourceDir);
+        } catch (Throwable t) {
+            Slog.e(TAG, "Unable to ensure base APK for " + packageName, t);
         }
     }
 

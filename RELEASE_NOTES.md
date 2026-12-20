@@ -1,5 +1,25 @@
 # Release Notes - NewBlackbox
 
+## Version: 4.2.2 — Native file redirection for APK integrity checks (2026-12-21)
+
+### Fixes
+
+- Hook libc `open`, `open64`, `openat`, `openat64` and `__open_2` so native
+  code inside a virtual app receives the same container path redirection as
+  Java code. Previously native `open*` calls bypassed the IO map entirely.
+- Map package-local APK spellings (`/data/data/<pkg>/base.apk`,
+  `/data/user/<id>/<pkg>/base.apk`, `/data/app/<pkg>/base.apk`) and the host
+  app's own `base.apk` to the virtual app's real `base.apk`. Native integrity
+  checks such as AppOps' `JNI_OnLoad` signature verification now read the
+  original guest APK instead of the host APK or a nonexistent path.
+- Materialize a missing virtual `base.apk` for system-cloned apps at startup
+  and log the app's `sourceDir`, `nativeLibraryDir` and class loader for
+  diagnostics.
+
+### Version
+
+- `versionCode` 422, `versionName` 4.2.2.
+
 ## Version: 4.2.1 — Fix app Application initialization (2026-12-21)
 
 ### Fixes
