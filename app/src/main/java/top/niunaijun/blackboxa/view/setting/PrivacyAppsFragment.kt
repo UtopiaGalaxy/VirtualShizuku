@@ -2,12 +2,14 @@ package top.niunaijun.blackboxa.view.setting
 
 import android.os.Bundle
 import android.util.Log
+import android.graphics.drawable.Drawable
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.fake.frameworks.BUserManager
 import top.niunaijun.blackboxa.R
+import top.niunaijun.blackboxa.util.AppIcons
 
 /**
  * Lists every app installed in the sandbox (across spaces) so the privacy profile of an app can be
@@ -36,8 +38,9 @@ class PrivacyAppsFragment : PreferenceFragmentCompat() {
         screen.addPreference(loading)
         preferenceScreen = screen
 
+        val appContext = context.applicationContext
         Thread {
-            val apps = loadApps()
+            val apps = loadApps(appContext)
             activity?.runOnUiThread {
                 if (!isAdded || activity == null) return@runOnUiThread
                 screen.removePreference(loading)
@@ -55,6 +58,7 @@ class PrivacyAppsFragment : PreferenceFragmentCompat() {
                         isPersistent = false
                         key = "privacy_app_${app.userId}_${app.packageName}"
                         title = app.label
+                        icon = app.icon
                         summary = if (multipleSpaces) {
                             getString(R.string.privacy_space, app.userId) + " · " + app.packageName
                         } else {
@@ -75,9 +79,10 @@ class PrivacyAppsFragment : PreferenceFragmentCompat() {
     private data class AppEntry(
             val packageName: String,
             val userId: Int,
-            val label: String)
+            val label: String,
+            val icon: Drawable? = null)
 
-    private fun loadApps(): List<AppEntry> {
+    private fun loadApps(context: android.content.Context): List<AppEntry> {
         val result = ArrayList<AppEntry>()
         val seen = HashSet<String>()
         try {
@@ -105,7 +110,8 @@ class PrivacyAppsFragment : PreferenceFragmentCompat() {
                     } catch (t: Throwable) {
                         packageName
                     }
-                    result.add(AppEntry(packageName, userId, label))
+                    val icon = AppIcons.load(context, info.applicationInfo)
+                    result.add(AppEntry(packageName, userId, label, icon))
                 }
             }
         } catch (t: Throwable) {

@@ -30,6 +30,11 @@ public abstract class ClientConfiguration {
         return false;
     }
 
+    /** When true, routine logcat/debug log files are not written. */
+    public boolean isNoLog() {
+        return false;
+    }
+
     
     public boolean requestInstallPackage(File file, int userId) {
         return false;

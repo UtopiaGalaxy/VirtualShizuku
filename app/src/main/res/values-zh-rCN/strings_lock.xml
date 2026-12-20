@@ -13,6 +13,10 @@
     <string name="app_lock_summary">密码锁、胁迫密码擦除、计算器伪装</string>
     <string name="lock_settings_note">密码保护整个应用。胁迫密码看起来和正常解锁一样，但会在后台销毁所有虚拟空间。</string>
     <string name="lock_enable">启用应用锁</string>
+    <string name="lock_enable_summary">打开 PixelBox 时需要输入密码</string>
+    <string name="lock_hero_active">保护已开启</string>
+    <string name="lock_hero_inactive">保护未开启</string>
+    <string name="lock_security_section">安全</string>
     <string name="lock_set_password">设置密码</string>
     <string name="lock_change_password">修改密码</string>
     <string name="lock_password_set">密码已设置</string>

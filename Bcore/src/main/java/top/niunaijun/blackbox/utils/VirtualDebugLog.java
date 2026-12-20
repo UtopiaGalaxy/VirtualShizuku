@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.utils;
 
+import top.niunaijun.blackbox.BlackBoxCore;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +34,19 @@ public final class VirtualDebugLog {
     public static void configure(String packageName, File dir) {
         if (packageName == null || dir == null) return;
         synchronized (LOCK) {
+            if (BlackBoxCore.get().isNoLog()) {
+                if (sOut != null) {
+                    try { sOut.close(); } catch (Throwable ignored) {}
+                    sOut = null;
+                }
+                if (sOutAll != null) {
+                    try { sOutAll.close(); } catch (Throwable ignored) {}
+                    sOutAll = null;
+                }
+                sPackage = null;
+                sDir = null;
+                return;
+            }
             if (sOut != null && (sPackage == null || !sPackage.equals(packageName))) {
                 try { sOut.close(); } catch (Throwable ignored) {}
                 sOut = null;

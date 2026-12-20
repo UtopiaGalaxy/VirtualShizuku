@@ -13,6 +13,10 @@
     <string name="app_lock_summary">Password, duress wipe and calculator disguise</string>
     <string name="lock_settings_note">The password protects the whole app. The duress password looks like a normal unlock but destroys every virtual space.</string>
     <string name="lock_enable">Enable app lock</string>
+    <string name="lock_enable_summary">Require your password when opening PixelBox</string>
+    <string name="lock_hero_active">Protection is active</string>
+    <string name="lock_hero_inactive">Protection is off</string>
+    <string name="lock_security_section">Security</string>
     <string name="lock_set_password">Set password</string>
     <string name="lock_change_password">Change password</string>
     <string name="lock_password_set">Password set</string>

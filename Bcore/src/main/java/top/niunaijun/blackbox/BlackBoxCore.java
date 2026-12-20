@@ -1265,6 +1265,15 @@ public class BlackBoxCore extends ClientConfiguration {
         return mClientConfiguration.isDisableFlagSecure();
     }
 
+    @Override
+    public boolean isNoLog() {
+        try {
+            return mClientConfiguration != null && mClientConfiguration.isNoLog();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
 
 
     @Override
@@ -1278,7 +1287,14 @@ public class BlackBoxCore extends ClientConfiguration {
     }
 
     private void startLogcat() {
+        if (isNoLog()) {
+            Slog.i(TAG, "No Log is enabled; skipping logcat file capture");
+            return;
+        }
         new Thread(() -> {
+            if (isNoLog()) {
+                return;
+            }
             File logFile = null;
             Context context = getContext();
             String fileName = context.getPackageName() + "_logcat.txt";
@@ -1297,16 +1313,7 @@ public class BlackBoxCore extends ClientConfiguration {
                     android.net.Uri uri = context.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                     if (uri != null) {
                         try (java.io.OutputStream out = context.getContentResolver().openOutputStream(uri)) {
-                            
-                            ShellUtils.execCommand("logcat -c", false);
-                            java.lang.Process process = Runtime.getRuntime().exec("logcat");
-                            try (java.io.InputStream in = process.getInputStream()) {
-                                byte[] buffer = new byte[4096];
-                                int len;
-                                while ((len = in.read(buffer)) != -1) {
-                                    out.write(buffer, 0, len);
-                                }
-                            }
+                            if (out != null) streamLogcat(context, out);
                         }
                     }
                 } else {
@@ -1317,13 +1324,41 @@ public class BlackBoxCore extends ClientConfiguration {
                     }
                     logFile = new File(docuentsdir, fileName);
                     FileUtils.deleteDir(logFile);
-                    ShellUtils.execCommand("logcat -c", false);
-                    ShellUtils.execCommand("logcat -f " + logFile.getAbsolutePath(), false);
+                    if (isNoLog()) return;
+                    try (java.io.OutputStream out = new java.io.FileOutputStream(logFile)) {
+                        streamLogcat(context, out);
+                    }
                 }
             } catch (Exception e) {
                 Slog.e(TAG, "Failed to save logcat: " + e.getMessage());
             }
-        }).start();
+        }, "blackbox-logcat").start();
+    }
+
+    private void streamLogcat(Context context, java.io.OutputStream out) {
+        if (isNoLog()) return;
+        java.lang.Process process = null;
+        try {
+            ShellUtils.execCommand("logcat -c", false);
+            process = Runtime.getRuntime().exec("logcat");
+            try (java.io.InputStream in = process.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                int len;
+                while ((len = in.read(buffer)) != -1) {
+                    if (isNoLog()) {
+                        Slog.i(TAG, "No Log enabled; stopping logcat file capture");
+                        break;
+                    }
+                    out.write(buffer, 0, len);
+                }
+            }
+        } catch (Exception e) {
+            if (!isNoLog()) {
+                Slog.e(TAG, "Failed to save logcat: " + e.getMessage());
+            }
+        } finally {
+            if (process != null) process.destroy();
+        }
     }
 
     

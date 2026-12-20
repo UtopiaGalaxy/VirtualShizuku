@@ -18,6 +18,7 @@ class BlackBoxLoader {
     private var mHideRoot by AppSharedPreferenceDelegate(App.getContext(), false)
 
     private var mDaemonEnable by AppSharedPreferenceDelegate(App.getContext(), true)
+    private var mNoLog by AppSharedPreferenceDelegate(App.getContext(), false)
     private var mShowShortcutPermissionDialog by AppSharedPreferenceDelegate(App.getContext(), true)
 
     
@@ -73,6 +74,23 @@ class BlackBoxLoader {
             this.mDaemonEnable = enable
         } catch (e: Exception) {
             Log.e(TAG, "Error setting daemonEnable: ${e.message}")
+        }
+    }
+
+    fun noLog(): Boolean {
+        return try {
+            mNoLog
+        } catch (e: Exception) {
+            Log.e(TAG, "Error getting noLog: ${e.message}")
+            false
+        }
+    }
+
+    fun invalidNoLog(noLog: Boolean) {
+        try {
+            this.mNoLog = noLog
+        } catch (e: Exception) {
+            Log.e(TAG, "Error setting noLog: ${e.message}")
         }
     }
 
@@ -267,6 +285,15 @@ class BlackBoxLoader {
                                         mDisableFlagSecure
                                     } catch (e: Exception) {
                                         Log.e(TAG, "Error checking disableFlagSecure: ${e.message}")
+                                        false
+                                    }
+                                }
+
+                                override fun isNoLog(): Boolean {
+                                    return try {
+                                        mNoLog
+                                    } catch (e: Exception) {
+                                        Log.e(TAG, "Error checking noLog: ${e.message}")
                                         false
                                     }
                                 }

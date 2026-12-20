@@ -57,6 +57,8 @@
     <string name="uninstall_module_toast">Please uninstall the xposed module in the Module Manager</string>
     <string name="other">Others</string>
     <string name="daemon_enable">Daemon</string>
+    <string name="no_log">No Log</string>
+    <string name="no_log_summary">Do not write logs to files</string>
     <string name="use_vpn_network">Use VPN Network</string>
     <string name="use_vpn_network_summary">Route traffic through VPN for sandboxed apps (may improve network access)</string>
     <string name="disable_flag_secure">Disable Flag Secure</string>
@@ -86,8 +88,12 @@
     <string name="launcher_wallpaper_failed">No wallpaper picker available</string>
     <string name="launcher_sort_icons">Sort icons</string>
     <string name="launcher_sort_done">Finish sorting</string>
+    <string name="launcher_sort_alphabetical">Sort A–Z</string>
+    <string name="launcher_sort_applied">Icons sorted</string>
     <string name="launcher_sort_hint">Long-press and drag icons to reorder</string>
     <string name="launcher_sort_saved">Home order saved</string>
+    <string name="launcher_home_menu_title">Home screen</string>
+    <string name="launcher_space">Space %1$d</string>
     <string name="launcher_clock_label">Clock</string>
     <string name="launcher_open_settings">Open settings</string>
     <string name="launcher_app_manager">App manager</string>

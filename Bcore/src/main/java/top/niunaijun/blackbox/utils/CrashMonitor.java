@@ -334,6 +334,7 @@ public class CrashMonitor {
     
     private static void writeCrashLog(CrashInfo crashInfo) {
         try {
+            if (BlackBoxCore.get().isNoLog()) return;
             Context context = BlackBoxCore.getContext();
             if (context == null) return;
             

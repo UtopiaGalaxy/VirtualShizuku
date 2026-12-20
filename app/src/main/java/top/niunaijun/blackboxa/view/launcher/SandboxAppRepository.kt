@@ -2,10 +2,11 @@ package top.niunaijun.blackboxa.view.launcher
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.util.Log
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
-import java.text.Collator
+import java.text.Normalizer
 import java.util.Locale
 
 /**
@@ -22,6 +23,7 @@ object SandboxAppRepository {
 
     private const val TAG = "SandboxApps"
     private const val QUERY_ATTEMPTS = 2
+    private val WHITESPACE = Regex("\\s+")
 
     fun loadApps(context: Context): List<LauncherApp> {
         val core = try {
@@ -54,12 +56,57 @@ object SandboxAppRepository {
             }
         }
 
-        val collator = Collator.getInstance(Locale.getDefault())
-        apps.sortWith { left, right ->
-            val byLabel = collator.compare(left.label, right.label)
-            if (byLabel != 0) byLabel else left.userId.compareTo(right.userId)
-        }
+        apps.sortWith(comparator())
         return apps
+    }
+
+    /**
+     * Locale-aware, case-insensitive natural ordering for launcher icons.
+     *
+     * Uses ICU collation on Android 7+ (Chinese labels follow pinyin and case is
+     * ignored), then falls back to deterministic tie-breakers so the order is
+     * stable across reloads and spaces.
+     */
+    fun comparator(): Comparator<LauncherApp> {
+        val locale = Locale.getDefault()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                val collator = android.icu.text.Collator.getInstance(locale)
+                collator.strength = android.icu.text.Collator.SECONDARY
+                return comparatorWith { left, right -> collator.compare(left, right) }
+            } catch (_: Throwable) {
+                // Fall through to java.text.Collator.
+            }
+        }
+        val collator = java.text.Collator.getInstance(locale)
+        collator.strength = java.text.Collator.SECONDARY
+        return comparatorWith { left, right -> collator.compare(left, right) }
+    }
+
+    fun sorted(apps: List<LauncherApp>): List<LauncherApp> = apps.sortedWith(comparator())
+
+    private fun comparatorWith(collate: (String, String) -> Int): Comparator<LauncherApp> {
+        return Comparator { left, right ->
+            val leftLabel = normalizeLabel(left.label)
+            val rightLabel = normalizeLabel(right.label)
+            val byLabel = collate(leftLabel, rightLabel)
+            if (byLabel != 0) return@Comparator byLabel
+            val byLower = leftLabel.lowercase(Locale.ROOT)
+                    .compareTo(rightLabel.lowercase(Locale.ROOT))
+            if (byLower != 0) return@Comparator byLower
+            val byPackage = left.packageName.compareTo(right.packageName)
+            if (byPackage != 0) return@Comparator byPackage
+            left.userId.compareTo(right.userId)
+        }
+    }
+
+    private fun normalizeLabel(label: String): String {
+        val collapsed = WHITESPACE.replace(label.trim(), " ")
+        return try {
+            Normalizer.normalize(collapsed, Normalizer.Form.NFKC)
+        } catch (_: Throwable) {
+            collapsed
+        }
     }
 
     fun settingsApp(context: Context): LauncherApp {

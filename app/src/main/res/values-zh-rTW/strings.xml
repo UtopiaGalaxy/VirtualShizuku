@@ -56,6 +56,8 @@
     <string name="uninstall_module_toast">請在模塊管理器中卸載xposed模塊</string>
     <string name="other">其他</string>
     <string name="daemon_enable">守護進程</string>
+    <string name="no_log">No Log</string>
+    <string name="no_log_summary">不將日誌寫入檔案</string>
     <string name="gms_manager">GMS管理</string>
     <string name="jump_gms">去找GMS管理</string>
     <string name="enable_gms">啟用服務</string>
@@ -67,6 +69,10 @@
     <string name="launcher_search">搜尋</string>
     <string name="launcher_search_hint">搜尋應用程式</string>
     <string name="launcher_hint_swipe">上滑查看全部應用程式</string>
+    <string name="launcher_sort_alphabetical">依名稱排序</string>
+    <string name="launcher_sort_applied">圖示已依名稱排序</string>
+    <string name="launcher_home_menu_title">主畫面</string>
+    <string name="launcher_space">空間 %1$d</string>
     <string name="launcher_open">開啟</string>
     <string name="launcher_add_to_home">新增至主螢幕</string>
     <string name="launcher_remove_from_home">從主螢幕移除</string>

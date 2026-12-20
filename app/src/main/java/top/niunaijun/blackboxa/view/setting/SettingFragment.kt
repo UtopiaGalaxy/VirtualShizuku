@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
@@ -49,6 +50,14 @@ class SettingFragment : PreferenceFragmentCompat() {
             val mDisableFlagSecure = AppManager.mBlackBoxLoader.disableFlagSecure()
             disableFlagSecurePreference.setDefaultValue(mDisableFlagSecure)
             disableFlagSecurePreference
+        }
+
+        invalidHideState {
+            val noLogPreference: Preference = (findPreference("no_log")!!)
+            val noLog = AppManager.mBlackBoxLoader.noLog()
+            noLogPreference.setDefaultValue(noLog)
+            (noLogPreference as? SwitchPreferenceCompat)?.isChecked = noLog
+            noLogPreference
         }
 
     }
@@ -130,6 +139,9 @@ class SettingFragment : PreferenceFragmentCompat() {
                 }
                 "disable_flag_secure" -> {
                     AppManager.mBlackBoxLoader.invalidDisableFlagSecure(tmpHide)
+                }
+                "no_log" -> {
+                    AppManager.mBlackBoxLoader.invalidNoLog(tmpHide)
                 }
             }
 

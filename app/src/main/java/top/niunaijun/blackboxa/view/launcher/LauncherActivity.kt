@@ -2,6 +2,8 @@ package top.niunaijun.blackboxa.view.launcher
 
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -23,7 +25,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -33,6 +34,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -692,23 +697,28 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showHomeMenu() {
-        val items = arrayOf(
-                getString(R.string.launcher_open_drawer),
-                getString(R.string.launcher_app_manager),
-                getString(R.string.launcher_change_wallpaper),
+        val actions = ArrayList<SheetAction>()
+        actions.add(SheetAction(R.drawable.ic_launcher_action_apps,
+                getString(R.string.launcher_open_drawer)) { openDrawer() })
+        actions.add(SheetAction(R.drawable.ic_launcher_action_settings,
+                getString(R.string.launcher_app_manager)) { openAppManager() })
+        actions.add(SheetAction(R.drawable.ic_launcher_action_wallpaper,
+                getString(R.string.launcher_change_wallpaper)) { changeWallpaper() })
+        actions.add(SheetAction(R.drawable.ic_launcher_action_sort,
                 getString(if (homeSortMode) R.string.launcher_sort_done
-                        else R.string.launcher_sort_icons)
+                        else R.string.launcher_sort_icons)) { toggleHomeSortMode() })
+        if (!homeSortMode) {
+            actions.add(SheetAction(R.drawable.ic_launcher_action_sort_alpha,
+                    getString(R.string.launcher_sort_alphabetical)) { sortHomeApps() })
+        }
+        val icon = AppIconLoader.loadSync(
+                this, SandboxAppRepository.settingsApp(this), dp(52))
+        showActionSheet(
+                title = getString(R.string.launcher_home_menu_title),
+                subtitle = getString(R.string.launcher_settings_label),
+                icon = icon,
+                actions = actions
         )
-        AlertDialog.Builder(this)
-                .setItems(items) { _, which ->
-                    when (which) {
-                        0 -> openDrawer()
-                        1 -> openAppManager()
-                        2 -> changeWallpaper()
-                        3 -> toggleHomeSortMode()
-                    }
-                }
-                .show()
     }
 
     private fun toggleHomeSortMode() {
@@ -721,6 +731,17 @@ class LauncherActivity : AppCompatActivity() {
         }
     }
 
+    private fun sortHomeApps() {
+        val settings = pinnedApps.firstOrNull { it.isSettings }
+        val sorted = SandboxAppRepository.sorted(pinnedApps.filterNot { it.isSettings })
+        pinnedApps.clear()
+        if (settings != null) pinnedApps.add(settings)
+        pinnedApps.addAll(sorted)
+        persistHomeOrder()
+        buildHomeGrid()
+        toast(getString(R.string.launcher_sort_applied))
+    }
+
     private fun changeWallpaper() {
         try {
             wallpaperPicker.launch(Intent(Intent.ACTION_SET_WALLPAPER))
@@ -731,37 +752,109 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun showAppMenu(app: LauncherApp) {
-        val labels = ArrayList<String>()
-        val actions = ArrayList<() -> Unit>()
+        val actions = ArrayList<SheetAction>()
 
         if (app.isSettings) {
-            labels.add(getString(R.string.launcher_open_settings))
-            actions.add { openSettings() }
-            labels.add(getString(R.string.launcher_app_manager))
-            actions.add { openAppManager() }
+            actions.add(SheetAction(R.drawable.ic_launcher_action_settings,
+                    getString(R.string.launcher_open_settings)) { openSettings() })
+            actions.add(SheetAction(R.drawable.ic_launcher_action_apps,
+                    getString(R.string.launcher_app_manager)) { openAppManager() })
         } else {
-            labels.add(getString(R.string.launcher_open))
-            actions.add { launchApp(app) }
+            actions.add(SheetAction(R.drawable.ic_launcher_action_open,
+                    getString(R.string.launcher_open)) { launchApp(app) })
 
             val pinned = pinnedApps.any { it.key == app.key }
             if (pinned) {
-                labels.add(getString(R.string.launcher_remove_from_home))
-                actions.add { removeFromHome(app) }
+                actions.add(SheetAction(R.drawable.ic_launcher_action_home_remove,
+                        getString(R.string.launcher_remove_from_home)) { removeFromHome(app) })
             } else {
-                labels.add(getString(R.string.launcher_add_to_home))
-                actions.add { addToHome(app) }
+                actions.add(SheetAction(R.drawable.ic_launcher_action_home,
+                        getString(R.string.launcher_add_to_home)) { addToHome(app) })
             }
 
-            labels.add(getString(R.string.launcher_uninstall))
-            actions.add { confirmUninstall(app) }
+            actions.add(SheetAction(R.drawable.ic_launcher_action_uninstall,
+                    getString(R.string.launcher_uninstall), destructive = true) {
+                confirmUninstall(app)
+            })
         }
 
-        AlertDialog.Builder(this)
-                .setTitle(app.label)
-                .setItems(labels.toTypedArray()) { _, which ->
-                    actions.getOrNull(which)?.invoke()
-                }
-                .show()
+        val subtitle = if (app.isSettings) {
+            getString(R.string.launcher_settings_label)
+        } else if (showUserBadges) {
+            app.packageName + " · " + getString(R.string.launcher_space, app.userId)
+        } else {
+            app.packageName
+        }
+        showActionSheet(
+                title = app.label,
+                subtitle = subtitle,
+                icon = AppIconLoader.loadSync(this, app, dp(52)),
+                actions = actions
+        )
+    }
+
+    private data class SheetAction(
+            val iconRes: Int,
+            val title: String,
+            val destructive: Boolean = false,
+            val onClick: () -> Unit
+    )
+
+    private fun showActionSheet(
+            title: String,
+            subtitle: String?,
+            icon: Bitmap?,
+            actions: List<SheetAction>
+    ) {
+        val dialog = BottomSheetDialog(this)
+        val sheet = layoutInflater.inflate(R.layout.dialog_launcher_app_sheet, null)
+        val iconView = sheet.findViewById<ImageView>(R.id.sheetIcon)
+        if (icon != null) {
+            iconView.setImageBitmap(icon)
+        } else {
+            iconView.visibility = View.GONE
+        }
+        sheet.findViewById<TextView>(R.id.sheetTitle).text = title
+        val subtitleView = sheet.findViewById<TextView>(R.id.sheetSubtitle)
+        if (subtitle.isNullOrEmpty()) {
+            subtitleView.visibility = View.GONE
+        } else {
+            subtitleView.text = subtitle
+        }
+
+        val normalTint = ColorStateList.valueOf(
+                MaterialColors.getColor(sheet,
+                        com.google.android.material.R.attr.colorOnSurfaceVariant))
+        val errorColor = MaterialColors.getColor(sheet,
+                com.google.android.material.R.attr.colorError)
+        val actionsView = sheet.findViewById<LinearLayout>(R.id.sheetActions)
+        for (action in actions) {
+            val row = layoutInflater.inflate(
+                    R.layout.item_launcher_sheet_action, actionsView, false)
+            val actionIcon = row.findViewById<ImageView>(R.id.actionIcon)
+            actionIcon.setImageResource(action.iconRes)
+            actionIcon.imageTintList = if (action.destructive) {
+                ColorStateList.valueOf(errorColor)
+            } else {
+                normalTint
+            }
+            val actionTitle = row.findViewById<TextView>(R.id.actionTitle)
+            actionTitle.text = action.title
+            if (action.destructive) actionTitle.setTextColor(errorColor)
+            row.setOnClickListener {
+                dialog.dismiss()
+                action.onClick()
+            }
+            actionsView.addView(row)
+        }
+
+        dialog.setContentView(sheet)
+        dialog.behavior.isDraggable = true
+        dialog.behavior.skipCollapsed = true
+        dialog.setOnShowListener {
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        dialog.show()
     }
 
     private fun addToHome(app: LauncherApp) {
@@ -788,7 +881,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun confirmUninstall(app: LauncherApp) {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
                 .setTitle(app.label)
                 .setMessage(getString(R.string.launcher_uninstall_message, app.label))
                 .setPositiveButton(R.string.launcher_uninstall) { _, _ -> uninstallApp(app) }

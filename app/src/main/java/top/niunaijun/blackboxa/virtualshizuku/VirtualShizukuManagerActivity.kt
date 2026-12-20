@@ -7,6 +7,7 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.appbar.MaterialToolbar
 import top.niunaijun.blackboxa.R
+import top.niunaijun.blackboxa.util.AppIcons
 import top.niunaijun.blackboxa.view.base.BaseActivity
 
 /** Built-in Shizuku manager, styled like the rest of PixelBox settings. */
@@ -77,11 +78,6 @@ class VirtualShizukuManagerFragment : PreferenceFragmentCompat() {
     }
 
     private fun loadAppIcon(app: VirtualShizukuManager.ShizukuApp): android.graphics.drawable.Drawable? {
-        val info = app.applicationInfo ?: return null
-        return try {
-            top.niunaijun.blackbox.BlackBoxCore.getPackageManager().getApplicationIcon(info)
-        } catch (t: Throwable) {
-            null
-        }
+        return AppIcons.load(requireContext(), app.packageName, app.applicationInfo)
     }
 }
